@@ -1,5 +1,5 @@
 -- =====================================================================
--- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v65)
+-- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v65.1)
 -- =====================================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -45,8 +45,6 @@ local Config = {
     HealIntervalo = 15,
     AndarMato = true,
     FarmNPC = false, -- selecao do treinador vale somente nesta sessao
-    NPCManual = true,
-    NPCNo = true,
     FarmSemMato = true,
     ForcarCaverna = false,
     AutoBatalha = true,
@@ -98,8 +96,6 @@ local Pontos = {
     Pokebola = {nome = "Item Pokebola"},
     Use = {nome = "Botao Use"},
     NoApelido = {nome = "Botao No (apelido)"},
-    NPCYes = {nome = "YES da revanche"},
-    NPCNo = {nome = "NO da troca opcional"},
  }
 -- Apenas captura conserva configuracao visual opcional/legada.
 local OrdemCalibracao = {} -- captura reconhecida pela interface nativa
@@ -283,7 +279,7 @@ function Save.carregar()
             end
         end
     end
-    if dados.aba == "Farm" or dados.aba == "Calibracao" or dados.aba == "Equipe" or dados.aba == "Captura" or dados.aba == "Cura" or dados.aba == "IA" or dados.aba == "Visual" or dados.aba == "NPC" then Save.aba = dados.aba end
+    if dados.aba == "Farm" or dados.aba == "Calibracao" or dados.aba == "Equipe" or dados.aba == "Captura" or dados.aba == "Cura" or dados.aba == "IA" or dados.aba == "Visual" then Save.aba = dados.aba end
     Save.somenteSelecionados = dados.somenteSelecionados == true
     Save.mensagem("Save carregado | " .. n .. " pontos")
 end
@@ -522,7 +518,7 @@ local TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.new(1, -60, 0, 18)
 TitleLabel.Position = UDim2.new(0, 26, 0, 6)
 TitleLabel.BackgroundTransparency = 1
-TitleLabel.Text = "KAYQUE-SCRIPTS V65"
+TitleLabel.Text = "KAYQUE-SCRIPTS"
 TitleLabel.TextColor3 = Tema.TextoClaro
 TitleLabel.Font = Enum.Font.GothamBlack
 TitleLabel.TextSize = 15
@@ -533,7 +529,7 @@ local SubTitleLabel = Instance.new("TextLabel")
 SubTitleLabel.Size = UDim2.new(1, -60, 0, 14)
 SubTitleLabel.Position = UDim2.new(0, 26, 0, 23)
 SubTitleLabel.BackgroundTransparency = 1
-SubTitleLabel.Text = "V65  /  NPC + Auto No  •  TAB"
+SubTitleLabel.Text = "V65.1  /  NPC + Auto No  •  TAB"
 SubTitleLabel.TextColor3 = Tema.TextoSec
 SubTitleLabel.Font = Enum.Font.Gotham
 SubTitleLabel.TextSize = 10
@@ -609,11 +605,11 @@ local function selecionarAba(nome)
         btn.TextColor3 = chave == nome and Color3.new(1,1,1) or Tema.TextoSec
     end
 end
-for i, nome in ipairs({"Farm", "Calibracao", "Equipe", "Captura", "Cura", "IA", "Visual", "NPC"}) do
+for i, nome in ipairs({"Farm", "Calibracao", "Equipe", "Captura", "Cura", "IA", "Visual"}) do
     local btn = Instance.new("TextButton")
     btn.Name = nome
     btn.LayoutOrder = i
-    btn.Size = UDim2.new(1/8,-5.2,1,0)
+    btn.Size = UDim2.new(1/7,-5.2,1,0)
     btn.Text = nome == "Calibracao" and "Batalha" or nome
     btn.Font = Enum.Font.GothamSemibold
     btn.TextSize = 11
@@ -2188,23 +2184,9 @@ criarToggle("Auto Troca (0 HP)", "AutoTroca", 4, false)
 criarToggle("Pontuacao estrategica de golpes", "AtaqueEstrategico", 5, false)
 criarToggle("Troca estrategica (gasta turno)", "TrocaEstrategica", 6, false)
 criarToggle("Trocar quando acabar PP", "TrocaSemPP", 7, false)
-legenda(Content,12,"Revanche: abra a nova aba NPC para configurar os cliques.",40)
-do
-    local page=Pages.NPC
-    legenda(page,0,"NPC | CONFIGURACAO EXCLUSIVA",25)
-    criarToggle("Modo NPC | revanche", "FarmNPC",1,true,page)
-    criarToggle("Usar pontos manuais", "NPCManual",2,true,page)
-    criarToggle("NO na troca opcional", "NPCNo",3,false,page)
-    legenda(page,4,"Pause o Farm Geral. Aponte o mouse e use F8 no treinador, F9 no YES da revanche e F10 no NO durante a batalha.",64)
-    Auto.npcCalLabel=legenda(page,5,"Pontos: aguardando",78)
-    Auto.npcLabel=legenda(page,6,"NPC: aguardando selecao",76)
-    legenda(page,7,"Mantenha a camera e resolucao. O treinador precisa ser marcado novamente a cada sessao. YES/NO ficam salvos.",62)
-    local b=Instance.new("TextButton",page)
-    b.LayoutOrder=8; b.Size=UDim2.new(1,0,0,34); b.Text="Limpar marcacoes NPC"; b.Font=Enum.Font.GothamSemibold; b.TextSize=12
-    b.BackgroundColor3=Tema.BgCard; b.TextColor3=Tema.TextoClaro; b.BorderSizePixel=0
-    Instance.new("UICorner",b).CornerRadius=UDim.new(0,6)
-    b.Activated:Connect(function() if Auto.npcClearCalibration then Auto.npcClearCalibration() end end)
-end
+criarToggle("Modo NPC | clicar e batalhar", "FarmNPC", 12, true)
+Auto.npcLabel=legenda(Content,13,"NPC: desligue Farm Geral, aponte para o treinador e pressione F8. Depois ligue o modo NPC e Farm Geral.",65)
+legenda(Content,14,"Modo NPC substitui patrulha e captura. Fique perto do treinador e ligue Auto Batalha + Farm Geral. Selecione somente NPC de batalha repetivel.",64)
 -- V38: monitor somente leitura; nenhuma configuracao manual de PP.
 PP.monitor = legenda(Pages.Equipe,100,"PP automatico | aguardando menu de golpes",150)
 legenda(Pages.Equipe,101,"PP ilegivel nao significa zero. Se nenhum ataque com PP positivo for identificado, busca outra reserva. Nenhuma entrada manual.",60)
@@ -4143,8 +4125,8 @@ function Auto.guardTick(v,now)
 end
 function Auto.exportGuard()
     local v=Auto.get(true)
-    local data={version=65,history=Auto.history,status=statusAtual,stats=Auto.stats,guard=Auto.guard,loop=Auto.loop,healHold=Heal.hold,healBusy=Heal.busy,farm=Config.FarmAtivo,mapRetries=Auto.mapWalk.retries,view={own=v.ownName,foe=v.foeName,hp=v.ownHP,foeHP=v.foeHP,menu=v.menu,party=v.party,bag=v.bag,progress=Auto.progress(v)},healReason=Auto.healReason}
-    local ok=type(writefile)=="function" and pcall(function() writefile("Rebirth_Monitor_V65_"..os.time()..".json",Save.http:JSONEncode(data)) end)
+    local data={version=57,history=Auto.history,status=statusAtual,stats=Auto.stats,guard=Auto.guard,loop=Auto.loop,healHold=Heal.hold,healBusy=Heal.busy,farm=Config.FarmAtivo,mapRetries=Auto.mapWalk.retries,view={own=v.ownName,foe=v.foeName,hp=v.ownHP,foeHP=v.foeHP,menu=v.menu,party=v.party,bag=v.bag,progress=Auto.progress(v)},healReason=Auto.healReason}
+    local ok=type(writefile)=="function" and pcall(function() writefile("Rebirth_Monitor_V57_"..os.time()..".json",Save.http:JSONEncode(data)) end)
     atualizarStatus(ok and "Diagnostico exportado" or "Falha ao exportar")
 end
 function Auto.updateStats(now,active)
@@ -4219,7 +4201,7 @@ do
         for k,b in pairs(choices) do b.Text=(k==name and "[ATIVO]  " or "")..k; b.BackgroundColor3=k==name and Tema.BgCardHover or Tema.BgCard end
         current.Text="Tema atual: "..name
         current.TextColor3=Tema.AcentoPrim
-        SubTitleLabel.Text="V65  /  "..name.."  •  TAB"
+        SubTitleLabel.Text="V65.1  /  "..name.."  •  TAB"
         Save.solicitar()
     end
     V.apply=apply
@@ -4645,7 +4627,7 @@ do
 end
 
 Save.pronto = true
-legenda(Pages.Farm,22,"V65 | NPC + NO na troca opcional | temas na aba Visual",24)
+legenda(Pages.Farm,22,"V65.1 | NPC + NO + dialogo final | temas na aba Visual",24)
 Auto.telemetria=legenda(Pages.Farm,23,"Aguardando batalha",150)
 local function telemetria(v)
     local t={}
@@ -4958,7 +4940,7 @@ function Auto.npcStatus(msg)
 end
 function Auto.npcReset()
     local n=Auto.npc
-    n.phase="idle"; n.next=0; n.attempts=0; n.openAttempts=0; n.started=0; n.lastText=nil; n.textSince=nil; n.lastAdvance=nil; n.endedAt=nil; n.clicked=false
+    n.phase="idle"; n.next=0; n.attempts=0; n.openAttempts=0; n.started=0; n.lastText=nil; n.textSince=nil; n.lastAdvance=nil; n.endedAt=nil; n.clicked=false; n.postSpeech=nil
 end
 function Auto.npcStop(msg)
     local n=Auto.npc
@@ -4966,90 +4948,33 @@ function Auto.npcStop(msg)
     Auto.npcStatus(msg.." | desligue Farm Geral para liberar")
     return true
 end
-function Auto.npcCalRefresh()
-    if not Auto.npcCalLabel then return end
-    local function state(pt) return pt and pt.rx and pt.ry and string.format("OK (%.0f%%, %.0f%%)",pt.rx*100,pt.ry*100) or "NAO MARCADO" end
-    Auto.npcCalLabel.Text="F8 | Treinador: "..state(Auto.npc.point).."\nF9 | YES: "..state(Pontos.NPCYes).."\nF10 | NO: "..state(Pontos.NPCNo)
-end
-function Auto.npcClearCalibration()
-    if Config.FarmAtivo then Auto.npcStatus("Pause Farm Geral primeiro"); return end
-    Auto.npc.point=nil; Auto.npc.target=nil; Auto.npc.part=nil
-    for _,key in ipairs({"NPCYes","NPCNo"}) do
-        local name=Pontos[key].nome; Pontos[key]={nome=name}
-    end
-    Auto.npcReset(); Auto.npcCalRefresh(); Save.solicitar()
-end
 function Auto.npcChoose()
-    if Config.FarmAtivo or Heal.busy or calibrandoChave then Auto.npcStatus("Pause Farm Geral antes de marcar"); return end
-    local cam=Workspace.CurrentCamera
+    if Config.FarmAtivo or Heal.busy or calibrandoChave then
+        Auto.npcStatus("Desligue Farm Geral antes de selecionar"); return
+    end
+    local target=LocalPlayer:GetMouse().Target
+    if not target or not target:IsDescendantOf(Workspace) then Auto.npcStatus("Aponte o mouse para o treinador"); return end
+    local model=nil
+    local current=target:FindFirstAncestorOfClass("Model")
+    for _=1,4 do
+        if not current or current==Workspace then break end
+        if current:IsA("Model") and (current:FindFirstChild("Head") or current:FindFirstChildOfClass("Humanoid")) then model=current; break end
+        current=current.Parent
+    end
+    if not model or Players:GetPlayerFromCharacter(model) or (LocalPlayer.Character and target:IsDescendantOf(LocalPlayer.Character)) then
+        Auto.npcStatus("Selecione um modelo de NPC, nao um jogador"); return
+    end
     local c=LocalPlayer.Character; local r=c and c:FindFirstChild("HumanoidRootPart")
-    if not cam or not r then return end
-    local mouse=LocalPlayer:GetMouse(); local pos=UserInputService:GetMouseLocation(); local vp=cam.ViewportSize
-    local target=mouse.Target; local model=nil
-    if target and target:IsDescendantOf(Workspace) then
-        local current=target:FindFirstAncestorOfClass("Model")
-        for _=1,4 do
-            if not current or current==Workspace then break end
-            if current:IsA("Model") and (current:FindFirstChild("Head") or current:FindFirstChildOfClass("Humanoid")) then model=current; break end
-            current=current.Parent
-        end
-    end
-    if model and (Players:GetPlayerFromCharacter(model) or model==c) then Auto.npcStatus("Aponte para o treinador, nao para um jogador"); return end
-    if not Config.NPCManual and not model then Auto.npcStatus("Modelo nao reconhecido; use pontos manuais"); return end
-    local n=Auto.npc
-    n.point={rx=pos.X/vp.X,ry=pos.Y/vp.Y,origin=r.Position,look=cam.CFrame.LookVector,aspect=vp.X/vp.Y}
-    n.target=model; n.part=model and target or nil; n.localHit=model and target.CFrame:PointToObjectSpace(mouse.Hit.Position) or nil
-    n.count=0; Auto.npcReset(); Auto.npcCalRefresh(); Auto.npcStatus("Treinador marcado. Configure YES e NO.")
-end
--- Fallback for a dialogue built with image labels rather than named buttons.
-function Auto.npcPromptAt(x,y)
-    local cam=Workspace.CurrentCamera; if not cam then return nil end
-    local vp=cam.ViewportSize; local gx,gy=paraCoordGui(x,y)
-    local best,bestScore=nil,math.huge
-    local seen={}
-    for _,point in ipairs({Vector2.new(gx,gy),Vector2.new(x,y)}) do
-        for _,obj in ipairs(PlayerGui:GetGuiObjectsAtPosition(point.X,point.Y)) do
-            local o=obj
-            while o and o:IsA("GuiObject") and not o:IsDescendantOf(ScreenGui) do
-                if not seen[o] and Auto.visible(o) then
-                    seen[o]=true
-                    local b=Auto.rect(o)
-                    if o.Name=="YesOrNoPrompt" then return o end
-                    if b.w>=vp.X*.07 and b.w<=vp.X*.42 and b.h>=vp.Y*.15 and b.h<=vp.Y*.52 and math.abs(x-b.x)<=b.w/2+4 and math.abs(y-b.y)<=b.h/2+4 then
-                        local score=math.abs(b.w/vp.X-.15)+math.abs(b.h/vp.Y-.28)
-                        if score<bestScore then best,bestScore=o,score end
-                    end
-                end
-                o=o.Parent
-            end
-        end
-    end
-    return best
-end
-function Auto.npcMarkChoice(key)
-    if Config.FarmAtivo or Heal.busy or calibrandoChave then Auto.npcStatus("Pause Farm Geral antes de marcar"); return end
-    local cam=Workspace.CurrentCamera; if not cam then return end
-    local v=Auto.get(true)
-    local pos=UserInputService:GetMouseLocation(); local vp=cam.ViewportSize
-    local prompt=Auto.dialogRoots()
-    if not prompt then prompt=Auto.npcPromptAt(pos.X,pos.Y) end
-    if not prompt then Auto.npcStatus("Abra o dialogo YES/NO e aponte para o botao antes de marcar"); return end
-    if key=="NPCYes" and (v.active or v.party or v.bag) then Auto.npcStatus("YES deve ser marcado fora da batalha"); return end
-    if key=="NPCNo" and v.hpState=="dead" then Auto.npcStatus("NO deve ser marcado na troca opcional, com seu Pokemon vivo"); return end
-    local b=Auto.rect(prompt)
-    if math.abs(pos.X-b.x)>b.w/2+8 or math.abs(pos.Y-b.y)>b.h/2+8 then Auto.npcStatus("Aponte para dentro do botao da pergunta"); return end
-    local pt=Pontos[key]
-    pt.rx=pos.X/vp.X; pt.ry=pos.Y/vp.Y; pt.inst=nil; pt.caminho=prompt:GetFullName(); pt.classe=prompt.ClassName; pt.nomeInst=prompt.Name
-    pt.cor=nil; pt.assinaturaControle=nil
-    Auto.npcCalRefresh(); Save.solicitar(); Auto.npcStatus(pt.nome.." marcado")
+    if not r or (r.Position-target.Position).Magnitude>12 then Auto.npcStatus("Aproxime-se do treinador antes de marcar"); return end
+    Auto.npc.target=model; Auto.npc.part=target; Auto.npc.count=0; Auto.npcReset()
+    local mouse=LocalPlayer:GetMouse()
+    local hit=mouse.Hit.Position
+    Auto.npc.localHit=target.CFrame:PointToObjectSpace(hit)
+    Auto.npcStatus("Selecionado. Ligue Modo NPC + Farm Geral")
 end
 Auto.npc.connection=UserInputService.InputBegan:Connect(function(input,processed)
-    if not ScreenGui.Parent or UserInputService:GetFocusedTextBox() then return end
-    if input.KeyCode==Enum.KeyCode.F8 then Auto.npcChoose()
-    elseif input.KeyCode==Enum.KeyCode.F9 then Auto.npcMarkChoice("NPCYes")
-    elseif input.KeyCode==Enum.KeyCode.F10 then Auto.npcMarkChoice("NPCNo") end
+    if input.KeyCode==Enum.KeyCode.F8 and ScreenGui.Parent and not UserInputService:GetFocusedTextBox() then Auto.npcChoose() end
 end)
-Auto.npcCalRefresh()
 ScreenGui.Destroying:Connect(function() if Auto.npc.connection then Auto.npc.connection:Disconnect() end end)
 function Auto.npcSeeBattle(v)
     if not Config.FarmNPC then return end
@@ -5106,48 +5031,13 @@ function Auto.dialogRoots()
             end
         end
     end
-    if not prompt then
-        for _,o in ipairs(PlayerGui:GetDescendants()) do
-            if o.Name=="YesOrNoPrompt" and Auto.visible(o) then prompt=o; break end
-        end
-    end
-    if not prompt and Config.NPCManual then
-        local cam=Workspace.CurrentCamera
-        if cam then
-            local vp=cam.ViewportSize
-            for _,key in ipairs({"NPCYes","NPCNo"}) do
-                local pt=Pontos[key]
-                if pt.rx and pt.ry and pt.caminho then
-                    local candidate=Auto.npcPromptAt(pt.rx*vp.X,pt.ry*vp.Y)
-                    if candidate and candidate:GetFullName()==pt.caminho then prompt=candidate; break end
-                end
-            end
-        end
-    end
     if prompt then for _,t in ipairs(Auto.dialogParts(prompt)) do parts[#parts+1]=t end end
     return prompt,chat,parts
 end
--- V65: the same prompt can render its labels as image glyphs. Resolve the
+-- V64: the same prompt can render its labels as image glyphs. Resolve the
 -- named button first, then a verified vertical pair inside the prompt itself.
-function Auto.npcManualPoint(prompt,key)
-    if not Config.NPCManual or not Auto.visible(prompt) then return nil end
-    local pt=Pontos[key]; local cam=Workspace.CurrentCamera
-    if not pt or not pt.rx or not pt.ry or not cam then return nil end
-    local vp=cam.ViewportSize; local b=Auto.rect(prompt)
-    local x,y=pt.rx*vp.X,pt.ry*vp.Y
-    if math.abs(x-b.x)>b.w/2+3 or math.abs(y-b.y)>b.h/2+3 then return nil end
-    if b.w>vp.X*.7 or b.h>vp.Y*.7 then return nil end
-    return {o=prompt,x=x,y=y,w=1,h=1,manual=true}
-end
-function Auto.npcAnswer(r)
-    if not r then return false end
-    if r.manual then return Auto.click(r) end
-    return Auto.partyClick(r)
-end
 function Auto.npcChoice(prompt, wantYes)
     if not Auto.visible(prompt) then return nil end
-    local manual=Auto.npcManualPoint(prompt,wantYes and "NPCYes" or "NPCNo")
-    if manual then return manual end
     local name=wantYes and "YesButton" or "NoButton"
     local r=Auto.nativeButton(prompt:FindFirstChild(name,true))
     if r then return r end
@@ -5170,7 +5060,6 @@ function Auto.npcChoice(prompt, wantYes)
     return wantYes and a or b
 end
 function Auto.optionalSwitchTick(now)
-    if not Config.NPCNo then Auto.switchNo=nil; return false end
     local prompt,_,parts=Auto.dialogRoots()
     if not prompt then Auto.switchNo=nil; return false end
     local v=Auto.get(true)
@@ -5178,14 +5067,6 @@ function Auto.optionalSwitchTick(now)
     -- Explicit forced fainted replacement must continue through the regular team routine.
     if v.hpState=="dead" then return false end
     local matches=Auto.dialogMatch(parts,{"wouldyouliketoswitchpokemon","wouldyouliketoswitchyourpokemon","wouldyouliketoswitchyour","wouldyouliketochangepokemon","doyouwanttoswitchpokemon","doyouwanttoswitchyourpokemon","wouldyouliketoswitch","doyouwanttoswitch","wouldyouliketochangeyourpokemon","willyouswitchyourmonster","switchyourmonster","switchyourmon","willyouswitch","willyouchangeyourpokemon","willyouswitchyourpokemon","willyouswitchpokemon","desejatrocardepokemon","quertrocardepokemon","gostariadetrocardepokemon","desejatrocarseupokemon","quertrocarseupokemon"})
-    -- Calibrated layout fallback only when battle is visible, own HP is alive,
-    -- and the visible prompt contains the NO mark but not the separate YES mark.
-    if not matches and v.active and v.hpState=="alive" and Config.FarmNPC and not v.party and not v.bag then
-        local unrelated=Auto.dialogMatch(parts,{"learn","forget","nickname","giveup","heal","battleagain","battlemeagain"})
-        local noMark=Auto.npcManualPoint(prompt,"NPCNo")
-        local yesMark=Auto.npcManualPoint(prompt,"NPCYes")
-        if noMark and not yesMark and not unrelated and not Auto.learnScreen() then matches=true end
-    end
     if not matches then
         Auto.switchNo=nil
         if Auto.learnLabel and (v.active or emBatalhaConfirmada) then
@@ -5200,7 +5081,7 @@ function Auto.optionalSwitchTick(now)
     emBatalhaConfirmada=true; ultimoSinalBatalha=now
     if now<q.next then return true end
     if q.attempts>=3 then atualizarStatus("Troca opcional | NO sem resposta; confira dialogo"); return true end
-    if Auto.npcAnswer(no) then
+    if Auto.partyClick(no) then
         q.attempts=q.attempts+1; q.next=os.clock()+1.5; Auto.cache=nil
         Auto.guard.last=os.clock(); Auto.guard.hold=nil
         Auto.note("troca_opcional","NO enviado")
@@ -5208,16 +5089,86 @@ function Auto.optionalSwitchTick(now)
     else q.next=now+.75; atualizarStatus("Troca opcional | clique NO bloqueado") end
     return true
 end
+-- V65.1: a fala final do treinador ainda pode manter UserHealthGui visivel.
+-- Trate essa transicao antes do roteador de batalha, sem alterar o modo NPC V64.
+function Auto.npcPostDialogueTick(now)
+    local n=Auto.npc
+    if not (Config.FarmAtivo and Config.FarmNPC and Config.AutoBatalha)
+        or calibrandoChave or Heal.busy or Heal.hold or n.phase=="hold" then
+        n.postSpeech=nil
+        return false
+    end
+    if n.phase~="battle" and n.phase~="post" then
+        n.postSpeech=nil
+        return false
+    end
+
+    local prompt,chat,parts=Auto.dialogRoots()
+    -- Nunca clicar em perguntas Yes/No nem nos menus de equipe/mochila.
+    if prompt or not chat then n.postSpeech=nil; return false end
+    local v=Auto.get(true)
+    if v.party or v.bag or v.menu or v.fight or v.run or v.struggle
+        or v.hpState=="dead" or Auto.healthVisible(v.foe) then
+        n.postSpeech=nil
+        return false
+    end
+
+    local arrow=nil
+    for _,name in ipairs({"FrontGui","FullScreenFrontGui"}) do
+        local root=PlayerGui:FindFirstChild(name)
+        if root then
+            for _,o in ipairs(root:GetDescendants()) do
+                if o.Name=="ChatArrowPointer" and Auto.visible(o)
+                    and (not o:IsA("ImageLabel") or o.ImageTransparency<.99)
+                    and (not o:IsA("ImageButton") or o.ImageTransparency<.99) then
+                    arrow=o; break
+                end
+            end
+        end
+        if arrow then break end
+    end
+
+    local ending=Auto.dialogMatch(parts,{
+        "thatwasperfectexceptthepartwhereilost",
+        "exceptthepartwhereilost","whereilost"
+    })
+    -- A seta nativa de continuar tambem cobre outras falas finais do NPC
+    -- quando nao existem oponente nem controles de combate.
+    if not ending and not arrow then n.postSpeech=nil; return false end
+    local signature=table.concat(parts,"|")
+    local q=n.postSpeech
+    if not q or q.chat~=chat or q.signature~=signature then
+        q={chat=chat,signature=signature,since=now,next=0,tries=0}
+        n.postSpeech=q
+    end
+    Auto.guard.last=now
+    Auto.guard.attempts=0
+    if now-q.since<.65 or now<q.next then return true end
+    if q.tries>=6 then
+        Auto.npcStatus("Dialogo final sem resposta | avance manualmente")
+        return true
+    end
+    -- Alterna seta e caixa de fala; somente depois de verificar o dialogo.
+    local target=(arrow and q.tries%2==0) and arrow or chat
+    q.tries=q.tries+1
+    if Auto.partyClick(Auto.rect(target)) then
+        q.next=os.clock()+1.25
+        Auto.cache=nil
+        Auto.npcStatus("Encerrando fala do treinador | tentativa "..q.tries)
+    else
+        q.next=now+.8
+        Auto.npcStatus("Dialogo final | clique bloqueado")
+    end
+    return true
+end
+
 function Auto.npcTick(now)
     local n=Auto.npc
     if not Config.FarmNPC then Auto.npcReset(); return false end
     Auto.mapWalk={}
     if n.phase=="hold" then return true end
     if not Config.AutoBatalha then Auto.npcStatus("Ative Auto Batalha"); return true end
-    if Config.NPCManual then
-        if not n.point then Auto.npcStatus("Pause e marque o treinador com F8"); return true end
-        if not Pontos.NPCYes.rx or (Config.NPCNo and not Pontos.NPCNo.rx) then Auto.npcStatus("Faltam os pontos YES (F9) ou NO (F10)"); return true end
-    elseif not n.target or not n.target:IsDescendantOf(Workspace) then Auto.npcStatus("NPC nao selecionado ou descarregado. Pause e marque com F8"); return true end
+    if not n.target or not n.target:IsDescendantOf(Workspace) then Auto.npcStatus("NPC nao selecionado ou descarregado. Pause e marque com F8"); return true end
     local f=PlayerGui:FindFirstChild("FrontGui")
     local prompt,chat,parts=Auto.dialogRoots()
     if n.phase=="battle" then
@@ -5231,10 +5182,6 @@ function Auto.npcTick(now)
         if now-n.started>40 then return Auto.npcStop("Tempo limite de dialogo ou inicio da revanche") end
         if prompt then
             local challenge=Auto.dialogMatch(parts,{"wouldyouliketobattle","doyouwanttobattle","wanttobattle","wouldyouliketofight","doyouwanttofight","willyoubattle","wanttofight","wanttohaveabattle","readyforabattle","readytobattle","wantarematch","wouldyoulikearematch","battleagain","battlemeagain","rematch","batalhardenovo","batalharnovamente","querbatalhar","revanche","desejabatalhar"})
-            if not challenge and Config.NPCManual and (n.clicked or n.phase=="dialog") and Auto.npcManualPoint(prompt,"NPCYes") and not Auto.npcManualPoint(prompt,"NPCNo") then
-                local other=Auto.dialogMatch(parts,{"switchyour","learn","nickname","heal","giveup"})
-                if not other then challenge=true end
-            end
             if not challenge then
                 Auto.npcStatus("Pergunta nao reconhecida: "..table.concat(parts," "):sub(1,100)); return true
             end
@@ -5242,7 +5189,7 @@ function Auto.npcTick(now)
             local yes=Auto.npcChoice(prompt,true)
             if not yes then Auto.npcStatus("Aguardando botao YES reconhecido"); return true end
             if n.attempts>=3 then return Auto.npcStop("YES nao confirmou a batalha") end
-            if Auto.npcAnswer(yes) then n.attempts=n.attempts+1; n.phase="accepted"; n.next=os.clock()+2.5; Auto.cache=nil
+            if Auto.partyClick(yes) then n.attempts=n.attempts+1; n.phase="accepted"; n.next=os.clock()+2.5; Auto.cache=nil
             else n.next=now+.75 end
             Auto.npcStatus("YES | aguardando batalha | tentativa "..n.attempts)
             return true
@@ -5272,7 +5219,7 @@ function Auto.npcTick(now)
         return true
     end
     if prompt or chat then
-        if Auto.dialogMatch(parts,{"wouldyouliketobattle","doyouwanttobattle","wanttobattle","rematch","battleagain","battlemeagain","querbatalhar","revanche","batalharnovamente"}) or (Config.NPCManual and prompt and Auto.npcManualPoint(prompt,"NPCYes") and not Auto.npcManualPoint(prompt,"NPCNo") and not Auto.dialogMatch(parts,{"switchyour","learn","nickname","heal","giveup"})) then
+        if Auto.dialogMatch(parts,{"wouldyouliketobattle","doyouwanttobattle","wanttobattle","rematch","battleagain","battlemeagain","querbatalhar","revanche","batalharnovamente"}) then
             n.phase="dialog"; n.started=now; n.next=now; n.attempts=0
             return true
         end
@@ -5289,24 +5236,6 @@ function Auto.npcTick(now)
     if view.active or view.party or view.bag then Auto.npcStatus("Aguardando mapa livre"); return true end
     local c=LocalPlayer.Character; local h=c and c:FindFirstChildOfClass("Humanoid"); local r=c and c:FindFirstChild("HumanoidRootPart")
     if not h or not r or h.Health<=0 then Auto.npcStatus("Aguardando personagem"); return true end
-    if Config.NPCManual then
-        local cam=Workspace.CurrentCamera; local pt=n.point
-        if not cam then return true end
-        local vp=cam.ViewportSize
-        if (r.Position-pt.origin).Magnitude>5 or cam.CFrame.LookVector:Dot(pt.look)<.94 or math.abs(vp.X/vp.Y-pt.aspect)>.04 then
-            Auto.npcStatus("Posicao/camera mudou | pause e marque F8 novamente"); return true
-        end
-        local x,y=math.floor(pt.rx*vp.X),math.floor(pt.ry*vp.Y)
-        if MainFrame.Visible then
-            local p,z=MainFrame.AbsolutePosition,MainFrame.AbsoluteSize
-            if x>=p.X and x<=p.X+z.X and y>=p.Y and y<=p.Y+z.Y then Auto.npcStatus("Minimize painel para clicar no NPC"); return true end
-        end
-        if Config.FarmAtivo and Config.FarmNPC and not Heal.busy and clicarCoordenadaJanela(x,y,nil,false) then
-            n.phase="opening"; n.clicked=true; n.started=os.clock(); n.next=n.started+.65
-            n.lastText=nil; n.textSince=nil; Auto.npcStatus("Clique F8 enviado | aguardando conversa")
-        else n.next=now+.8; Auto.npcStatus("Clique F8 bloqueado") end
-        return true
-    end
     local part=n.part
     if not part or not part:IsA("BasePart") or not part:IsDescendantOf(n.target) then return Auto.npcStop("NPC mudou; selecione novamente") end
     if (part.Position-r.Position).Magnitude>10 then Auto.npcStatus("Aproxime-se do NPC selecionado"); return true end
@@ -5385,13 +5314,8 @@ function Auto.runIteration()
                 task.wait(.2); return
             end
         end
-        if Config.FarmAtivo and Config.FarmNPC and Config.AutoBatalha and not calibrandoChave and not Heal.busy and not Heal.hold then
-            local v=Auto.get()
-            local p,ch=Auto.dialogRoots()
-            if not (v.active or v.party or v.bag) and not (emBatalhaConfirmada and os.clock()-ultimoSinalBatalha<3) and (p or ch) then
-                if Auto.npcTick(os.clock()) then task.wait(.18); return end
-            end
-        end
+        Auto.loop.phase="dialogo final NPC"
+        if Auto.npcPostDialogueTick(os.clock()) then task.wait(.18); return end
         if Auto.guard.hold and Config.FarmAtivo and not calibrandoChave and not Heal.hold then
             local now=os.clock()
             if not Auto.resumeGuard(now,Auto.get()) then
