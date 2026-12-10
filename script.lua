@@ -1,5 +1,5 @@
 -- =====================================================================
--- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v65.1)
+-- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v66)
 -- =====================================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -42,6 +42,7 @@ local Config = {
     SmartRevive = false,
     PotionThreshold = 30,
     AutoHeal = false,
+    HealRoute = false, -- rota manual entre mapas, opcional
     HealIntervalo = 15,
     AndarMato = true,
     FarmNPC = false, -- selecao do treinador vale somente nesta sessao
@@ -529,7 +530,7 @@ local SubTitleLabel = Instance.new("TextLabel")
 SubTitleLabel.Size = UDim2.new(1, -60, 0, 14)
 SubTitleLabel.Position = UDim2.new(0, 26, 0, 23)
 SubTitleLabel.BackgroundTransparency = 1
-SubTitleLabel.Text = "V65.1  /  NPC + Auto No  •  TAB"
+SubTitleLabel.Text = "V66  /  Rota de Cura  •  TAB"
 SubTitleLabel.TextColor3 = Tema.TextoSec
 SubTitleLabel.Font = Enum.Font.Gotham
 SubTitleLabel.TextSize = 10
@@ -3184,7 +3185,30 @@ local function profile()
     local p=key and Save.healProfiles[key]
     return type(p)=="table" and p or nil,key
 end
-local function ready(p)
+local function routeKey(k)
+    return type(k)=="string" and k:match("^chunk%d+$")~=nil
+end
+local function routeSteps(steps, origin)
+    if type(steps)~="table" or #steps>40 or not routeKey(origin) then return nil end
+    local key=origin
+    for _,step in ipairs(steps) do
+        if type(step)~="table" or step.fromKey~=key or not routeKey(step.toKey) or not unpackCF(step.to) then return nil end
+        if step.kind=="cross" then
+            if not unpackCF(step.from) then return nil end
+        elseif step.kind=="walk" then
+            if step.toKey~=key then return nil end
+        else return nil end
+        key=step.toKey
+    end
+    return key
+end
+local function routeReady(rt, key)
+    if type(rt)~="table" or rt.origin~=key or not routeKey(key) or not routeKey(rt.centerKey) or not unpackCF(rt.center) or not unpackCF(rt.originPoint) then return false end
+    if type(rt.out)~="table" or type(rt.back)~="table" then return false end
+    return routeSteps(rt.out,key)==rt.centerKey and routeSteps(rt.back,rt.centerKey)==key
+end
+local function ready(p,key)
+    if Config.HealRoute then return p and routeReady(p.route,key or chunk()) end
     return p and unpackCF(p.door)~=nil and unpackCF(p.farm)~=nil
 end
 local function flat(v)
@@ -3224,7 +3248,7 @@ end
 local page=Pages.Cura
 legenda(page,0,"AUTO HEAL | pontos por mapa",24)
 criarToggle("Cura automatica por tempo", "AutoHeal",1,false,page)
-local hint=legenda(page,2,"Marque a porta do lado de fora, olhando PARA ela, a poucos passos da entrada. Marque o mato onde quer retornar. Farm desligado ao marcar.",66)
+local hint=legenda(page,2,"Cura simples: marque porta e retorno no mesmo mapa. Para usar tunel/outro mapa, grave a Rota Manual abaixo, com Farm Geral desligado.",66)
 local points=legenda(page,3,"",50)
 local timer=legenda(page,4,"",28)
 local status=legenda(page,5,"Aguardando configuracao.",58)
@@ -3270,9 +3294,9 @@ local function applyInterval()
 end
 field.FocusLost:Connect(applyInterval)
 btn(10,"Curar agora / testar ciclo",function()
-    if Heal.busy or calibrandoChave then return end
+    if Heal.busy or calibrandoChave or Heal.routeDraft then return end
     local p=profile()
-    if not ready(p) then log("Marque a porta e o retorno primeiro."); return end
+    if not ready(p) then log(Config.HealRoute and "Grave e salve a rota manual primeiro." or "Marque a porta e o retorno primeiro."); return end
     if centerLoaded() then log("Inicie o ciclo do lado de fora."); return end
     Heal.manual=true; Heal.hold=false; log("Teste solicitado; aguardando fim da batalha.")
 end)
@@ -3295,6 +3319,86 @@ btn(13,"Exportar diagnostico da cura",function()
     local data=Save.http:JSONEncode({records=records,snapshots=snapshots,dialogueCompleted=healedDialog})
     if type(writefile)=="function" and pcall(writefile,"Rebirth_AutoHeal_V43_"..os.time()..".json",data) then log("Diagnostico salvo.") else log("Nao foi possivel exportar.") end
 end)
+-- V66: gravacao manual por etapas. Nenhuma acao de viagem durante a gravacao.
+local routeLabel=legenda(page,31,"Rota manual: nenhuma gravacao em andamento.",68)
+legenda(page,29,"ROTA MANUAL | tunel / outro mapa",28)
+criarToggle("Usar rota manual entre mapas", "HealRoute",30,false,page)
+local function routeMessage(msg)
+    routeLabel.Text=msg
+    log(msg)
+end
+local function recordPosition()
+    if Heal.busy or Config.FarmAtivo or calibrandoChave then routeMessage("Desligue Farm Geral antes de gravar."); return nil end
+    local _,_,r=getChar()
+    local key=chunk()
+    if not r or not routeKey(key) or centerLoaded() or not freeToMove() then
+        routeMessage("Fique em uma area externa carregada e feche os dialogos."); return nil
+    end
+    return key,r.CFrame
+end
+local function draftList(d) return d.phase=="ida" and d.out or d.back end
+local function draftStatus(d, text)
+    routeMessage("Gravando "..d.phase.." | ida: "..#d.out.." | volta: "..#d.back.." | "..text)
+end
+btn(32,"1. Iniciar rota (ao lado do NPC)",function()
+    local key,cf=recordPosition(); if not key then return end
+    Heal.routeDraft={origin=key,originPoint=pack(cf),phase="ida",lastKey=key,lastPoint=pack(cf),out={},back={}}
+    draftStatus(Heal.routeDraft,"Vá ate a entrada do tunel.")
+end)
+btn(33,"2. Marcar antes da passagem (olhando para ela)",function()
+    local d=Heal.routeDraft; if not d then routeMessage("Inicie a gravacao primeiro."); return end
+    local key,cf=recordPosition(); if not key then return end
+    if d.pending then draftStatus(d,"Confirme a chegada da passagem anterior."); return end
+    if key~=d.lastKey then draftStatus(d,"Mapa diferente: volte ao ultimo mapa registrado."); return end
+    if #draftList(d)>=40 then draftStatus(d,"Limite de 40 etapas."); return end
+    if not flat(cf.LookVector) then draftStatus(d,"Olhe de frente para a passagem."); return end
+    d.pending={kind="cross",fromKey=key,from=pack(cf)}
+    draftStatus(d,"Atravesse manualmente e confirme do outro lado.")
+end)
+btn(34,"3. Confirmar chegada do outro lado",function()
+    local d=Heal.routeDraft; if not d or not d.pending then routeMessage("Marque a entrada antes de atravessar."); return end
+    local key,cf=recordPosition(); if not key then return end
+    local step=d.pending; local start=unpackCF(step.from)
+    if not start or (key==step.fromKey and (cf.Position-start.Position).Magnitude<7) then draftStatus(d,"Chegada muito proxima da entrada; avance ou use ponto a pe."); return end
+    step.toKey=key; step.to=pack(cf)
+    table.insert(draftList(d),step); d.pending=nil; d.lastKey=key; d.lastPoint=pack(cf)
+    draftStatus(d,"Chegada marcada. Repita 2/3 para outras passagens.")
+end)
+btn(35,"+ Marcar ponto a pe (corredor / curva)",function()
+    local d=Heal.routeDraft; if not d then routeMessage("Inicie a gravacao primeiro."); return end
+    local key,cf=recordPosition(); if not key then return end
+    local last=unpackCF(d.lastPoint)
+    if d.pending or key~=d.lastKey or not last then draftStatus(d,"Confirme a passagem primeiro; ponto a pe exige mesmo mapa."); return end
+    local distance=(cf.Position-last.Position).Magnitude
+    if distance<2 or distance>80 or #draftList(d)>=40 then draftStatus(d,"Marque pontos a cada 2 a 80 studs, no maximo 40 etapas."); return end
+    table.insert(draftList(d),{kind="walk",fromKey=key,toKey=key,to=pack(cf)})
+    d.lastPoint=pack(cf)
+    draftStatus(d,"Ponto a pe registrado.")
+end)
+btn(36,"4. Marcar porta do Centro (fora, olhando para ela)",function()
+    local d=Heal.routeDraft; if not d or d.phase~="ida" then routeMessage("Inicie a ida antes de marcar o Centro."); return end
+    local key,cf=recordPosition(); if not key then return end
+    if d.pending or key~=d.lastKey then draftStatus(d,"Confirme todas as passagens antes de marcar a porta."); return end
+    if not flat(cf.LookVector) then draftStatus(d,"Olhe de frente para a porta."); return end
+    d.centerKey=key; d.center=pack(cf); d.lastPoint=pack(cf); d.phase="volta"
+    draftStatus(d,"Agora volte manualmente. Use 2/3 nas passagens de retorno.")
+end)
+btn(37,"5. Salvar rota (de volta ao NPC)",function()
+    local d=Heal.routeDraft; if not d or d.phase~="volta" then routeMessage("Marque a porta do Centro primeiro."); return end
+    local key,cf=recordPosition(); if not key then return end
+    local origin=unpackCF(d.originPoint)
+    if d.pending or key~=d.origin or key~=d.lastKey or not origin or (cf.Position-origin.Position).Magnitude>12 then
+        draftStatus(d,"Volte ao local inicial do NPC e confirme todas as passagens."); return
+    end
+    local rt={origin=d.origin,originPoint=d.originPoint,centerKey=d.centerKey,center=d.center,out=d.out,back=d.back}
+    if not routeReady(rt,key) then draftStatus(d,"Rota incompleta ou inconsistente."); return end
+    local p=Save.healProfiles[key]; if type(p)~="table" then p={} end
+    p.route=rt; Save.healProfiles[key]=p; Heal.routeDraft=nil
+    Save.solicitar(); routeMessage("Rota salva para "..key..". Ative Usar rota manual e teste Curar agora.")
+end)
+btn(38,"Cancelar gravacao (manter rota anterior)",function()
+    Heal.routeDraft=nil; routeMessage("Gravacao cancelada. Rota salva anterior preservada.")
+end)
 local function waitFor(my,c,seconds,predicate)
     local t=os.clock()
     while valid(my,c) and os.clock()-t<seconds do
@@ -3302,6 +3406,110 @@ local function waitFor(my,c,seconds,predicate)
         task.wait(.15)
     end
     return false
+end
+-- Each route step starts in its recorded map. Never move to coordinates from a different map.
+local function routePlace(my,c,h,r,key,cf)
+    if not valid(my,c) or centerLoaded() or chunk()~=key or not freeToMove() or not cf then return false end
+    h:MoveTo(r.Position); r.CFrame=cf
+    local stableSince=nil
+    return waitFor(my,c,3,function()
+        if not centerLoaded() and chunk()==key and freeToMove() and (r.Position-cf.Position).Magnitude<5 then
+            stableSince=stableSince or os.clock()
+            return os.clock()-stableSince>=.5
+        end
+        stableSince=nil; return false
+    end)
+end
+local function routeCross(my,c,h,r,step)
+    local from,to=unpackCF(step.from),unpackCF(step.to)
+    local dir=from and flat(from.LookVector)
+    if not dir or not to or not routePlace(my,c,h,r,step.fromKey,from) then return false end
+    local targets={4.5,9,14,20,27}
+    local start=os.clock(); local nextMove=0; local ix=0; local stable=0
+    while valid(my,c) and os.clock()-start<25 do
+        local key=chunk()
+        local arrived=not centerLoaded() and key==step.toKey and freeToMove() and (r.Position-to.Position).Magnitude<4
+        if arrived then
+            stable=stable+1
+            if stable>=4 then h:MoveTo(r.Position); return true end
+        else stable=0 end
+        if not arrived and not centerLoaded() and key==step.fromKey and freeToMove() and os.clock()>=nextMove and ix<#targets then
+            -- Do not continue walking using source coordinates after a position jump.
+            if (r.Position-from.Position).Magnitude<=32 then
+                ix=ix+1; h:MoveTo(from.Position+dir*targets[ix]); nextMove=os.clock()+1.7
+            end
+        end
+        task.wait(.2)
+    end
+    return false
+end
+local function routeFollow(my,c,h,r,steps,label)
+    for i,step in ipairs(steps) do
+        if not valid(my,c) or centerLoaded() or chunk()~=step.fromKey then log(label.." | mapa incorreto na etapa "..i); return false end
+        log(label.." | etapa "..i.."/"..#steps.." ("..step.kind..")")
+        local ok
+        if step.kind=="cross" then
+            ok=routeCross(my,c,h,r,step)
+        else
+            local target=unpackCF(step.to)
+            if not target or not freeToMove() or (target.Position-r.Position).Magnitude>90 then return false end
+            h:MoveTo(target.Position)
+            ok=waitFor(my,c,15,function() return chunk()==step.toKey and not centerLoaded() and freeToMove() and (r.Position-target.Position).Magnitude<3 end)
+        end
+        if not ok then log(label.." | etapa "..i.." nao confirmada. Confira a marcacao."); return false end
+    end
+    return true
+end
+local function relativePath(root,obj)
+    local path={}
+    while obj and obj~=root do
+        table.insert(path,1,{name=obj.Name,class=obj.ClassName}); obj=obj.Parent
+    end
+    return obj==root and path or nil
+end
+local function exactPath(root,path)
+    if not root or type(path)~="table" then return nil end
+    for _,step in ipairs(path) do
+        local found=nil
+        for _,child in ipairs(root:GetChildren()) do
+            if child.Name==step.name and child.ClassName==step.class then
+                if found then return nil end
+                found=child
+            end
+        end
+        if not found then return nil end
+        root=found
+    end
+    return root
+end
+local function npcSnapshot(key,r)
+    if not Config.FarmNPC then return nil end
+    local n=Auto.npc
+    local root=Workspace:FindFirstChild(key)
+    if not n or not n.target or not n.part or not n.part:IsA("BasePart") or not n.part:IsDescendantOf(n.target) or not n.target:IsDescendantOf(Workspace) or (n.part.Position-r.Position).Magnitude>12 then return nil end
+    if not root or not n.target:IsDescendantOf(root) then root=Workspace end
+    return {rootName=root~=Workspace and key or false,modelPath=relativePath(root,n.target),partPath=relativePath(n.target,n.part),position=n.part.Position,hit=n.localHit,target=n.target,part=n.part}
+end
+local function restoreNPC(my,c,r,snap)
+    if not Config.FarmNPC then return true end
+    if not snap then return false end
+    local n=Auto.npc
+    local target,part
+    local ok=waitFor(my,c,8,function()
+        local root=Workspace
+        if snap.rootName then root=Workspace:FindFirstChild(snap.rootName) end
+        if snap.target and snap.target:IsDescendantOf(Workspace) and snap.part and snap.part:IsDescendantOf(snap.target) then
+            target,part=snap.target,snap.part
+        else
+            target=exactPath(root,snap.modelPath)
+            part=target and exactPath(target,snap.partPath)
+        end
+        return target and target:IsA("Model") and not Players:GetPlayerFromCharacter(target) and part and part:IsA("BasePart") and (part.Position-snap.position).Magnitude<10 and (part.Position-r.Position).Magnitude<=12
+    end)
+    if not ok then return false end
+    n.target=target; n.part=part; n.localHit=snap.hit
+    if Auto.npcReset then Auto.npcReset() end
+    return true
 end
 local function enterCenter(my,c,h,r)
     if not outside(r) or not freeToMove() then log("Exterior ou menu nao confirmado."); return false end
@@ -3705,7 +3913,14 @@ local function returnFarm(my,c,h,r)
 end
 local function cycle(my)
     local c,h,r=getChar()
-    if not c or not enterCenter(my,c,h,r) then return false end
+    if not c then return false end
+    local rt=current.route
+    if rt then
+        if not routeFollow(my,c,h,r,rt.out,"Ida ao Centro") then return false end
+        if chunk()~=rt.centerKey then log("Mapa do Centro nao confirmado."); return false end
+        current.key=rt.centerKey; current.p={door=rt.center}
+    end
+    if not enterCenter(my,c,h,r) then return false end
     -- The menu can become visible before the arrival animation has settled.
     if not waitFor(my,c,10,freeToMove) then log("Menu do centro nao liberado."); capture("menu_entrada"); return false end
     local last=r.Position
@@ -3718,6 +3933,14 @@ local function cycle(my)
     if not interiorRoute(r) then return false end
     if not heal(my,c,h,r) or not valid(my,c) then return false end
     if not leave(my,c,h,r) or not valid(my,c) then return false end
+    if rt then
+        if not routeFollow(my,c,h,r,rt.back,"Volta ao NPC") then return false end
+        if chunk()~=rt.origin then log("Mapa original nao confirmado."); return false end
+        current.key=rt.origin; current.p={farm=current.originPoint}
+        if not returnFarm(my,c,h,r) then return false end
+        if not restoreNPC(my,c,r,current.npc) then log("Retorno OK, treinador nao confirmado. Marque o NPC novamente."); return false end
+        return true
+    end
     return returnFarm(my,c,h,r)
 end
 -- Timer is measured only while the general farm switch is on. Expiry waits for a safe overworld state.
@@ -3745,15 +3968,20 @@ function Heal.tick()
     local p,key=profile()
     local now=os.clock(); local due=Heal.clock(now,Config.FarmAtivo,Config.AutoHeal)
     local remaining=math.max(0,math.ceil(Config.HealIntervalo*60-Heal.elapsed))
-    points.Text=(key or "Mapa indefinido").." | Porta: "..(p and unpackCF(p.door) and "OK" or "--").." | Mato: "..(p and unpackCF(p.farm) and "OK" or "--").."\nInterior: automatico"
+    if Config.HealRoute then
+        local rt=p and p.route
+        points.Text=(key or "Mapa indefinido").." | Rota manual: "..(routeReady(rt,key) and ("OK | ida "..#rt.out.." / volta "..#rt.back) or "nao configurada").."\nInterior: automatico"
+    else
+        points.Text=(key or "Mapa indefinido").." | Porta: "..(p and unpackCF(p.door) and "OK" or "--").." | Retorno: "..(p and unpackCF(p.farm) and "OK" or "--").."\nInterior: automatico"
+    end
     timer.Text=Heal.hold and "Farm bloqueado | liberar manualmente" or (Heal.busy and "Cura em andamento" or (Config.AutoHeal and string.format("Proxima cura: %02d:%02d",math.floor(remaining/60),remaining%60) or "Cura por tempo desligada"))
-    if Heal.hold then return true end
+    if Heal.hold or Heal.routeDraft then return true end
     local need=Config.HealNeed and Auto.healReason or nil
     if not Heal.manual and not (Config.FarmAtivo and ((Config.AutoHeal and due) or need)) then return false end
     if calibrandoChave then return false end
-    if not ready(p) then
+    if not ready(p,key) then
         if Heal.manual then Heal.manual=false end
-        status.Text="Sem pontos para este mapa. Marque porta e mato."
+        status.Text=Config.HealRoute and "Rota manual nao salva para este mapa." or "Sem pontos para este mapa. Marque porta e retorno."
         return false
     end
     local v=Auto.get(true)
@@ -3764,6 +3992,12 @@ function Heal.tick()
     end
     local c,h,r=getChar(); if not c then return false end
     current={p=p,key=key}; entry=nil; healedDialog=false
+    if Config.HealRoute then
+        current.route=p.route; current.originPoint=pack(r.CFrame); current.npc=npcSnapshot(key,r)
+        if Config.FarmNPC and not current.npc then
+            Heal.manual=false; Heal.hold=true; log("Marque o treinador e fique perto dele antes da cura."); return true
+        end
+    end
     Heal.busy=true; Heal.wasFarm=Config.FarmAtivo; Heal.isManual=Heal.manual; Heal.isNeed=need~=nil; Heal.manual=false; Heal.token=Heal.token+1
     local my=Heal.token
     local wasVisible=frame.Visible
@@ -4201,7 +4435,7 @@ do
         for k,b in pairs(choices) do b.Text=(k==name and "[ATIVO]  " or "")..k; b.BackgroundColor3=k==name and Tema.BgCardHover or Tema.BgCard end
         current.Text="Tema atual: "..name
         current.TextColor3=Tema.AcentoPrim
-        SubTitleLabel.Text="V65.1  /  "..name.."  •  TAB"
+        SubTitleLabel.Text="V66  /  "..name.."  •  TAB"
         Save.solicitar()
     end
     V.apply=apply
@@ -4627,7 +4861,7 @@ do
 end
 
 Save.pronto = true
-legenda(Pages.Farm,22,"V65.1 | NPC + NO + dialogo final | temas na aba Visual",24)
+legenda(Pages.Farm,22,"V66 | NPC + rota manual de cura | temas na aba Visual",24)
 Auto.telemetria=legenda(Pages.Farm,23,"Aguardando batalha",150)
 local function telemetria(v)
     local t={}
@@ -5295,7 +5529,8 @@ end
 Auto.loop={phase="inicio",errors=0,last=os.clock()}
 function Auto.runIteration()
         Auto.loop.phase="estatisticas"
-        Auto.updateStats(os.clock(),Config.FarmAtivo and not Auto.guard.hold and not Heal.hold and not calibrandoChave)
+        Auto.updateStats(os.clock(),Config.FarmAtivo and not Auto.guard.hold and not Heal.hold and not calibrandoChave and not Heal.routeDraft)
+        if Heal.routeDraft then atualizarStatus("Rota manual | gravacao em andamento"); task.wait(.2); return end
         Auto.loop.phase="captura"
         if not Captura.pendente then Captura.retomarApelido(os.clock()) end
         if Captura.pendente and Captura.tick(os.clock()) then task.wait(.12); return end
@@ -5329,7 +5564,7 @@ function Auto.runIteration()
         if not healOk then ScreenGui:SetAttribute("HealBusy",false); Heal.busy=false; Heal.hold=true; Heal.token=Heal.token+1; MainFrame.Visible=true; atualizarStatus("Erro na cura | "..tostring(blocked)); task.wait(.5); return end
         if blocked then
             Auto.mapWalk={}
-            if Heal.hold then atualizarStatus("Cura bloqueada | libere na aba Cura") end
+            if Heal.routeDraft then atualizarStatus("Rota manual | gravacao em andamento") elseif Heal.hold then atualizarStatus("Cura bloqueada | libere na aba Cura") end
             task.wait(.2); return
         end
         if not Config.FarmAtivo or calibrandoChave then
