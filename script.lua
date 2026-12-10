@@ -1,5 +1,5 @@
 -- =====================================================================
--- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v65.1)
+-- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v64)
 -- =====================================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -529,7 +529,7 @@ local SubTitleLabel = Instance.new("TextLabel")
 SubTitleLabel.Size = UDim2.new(1, -60, 0, 14)
 SubTitleLabel.Position = UDim2.new(0, 26, 0, 23)
 SubTitleLabel.BackgroundTransparency = 1
-SubTitleLabel.Text = "V65.1  /  NPC + Auto No  •  TAB"
+SubTitleLabel.Text = "V64  /  NPC + Auto No  •  TAB"
 SubTitleLabel.TextColor3 = Tema.TextoSec
 SubTitleLabel.Font = Enum.Font.Gotham
 SubTitleLabel.TextSize = 10
@@ -4201,7 +4201,7 @@ do
         for k,b in pairs(choices) do b.Text=(k==name and "[ATIVO]  " or "")..k; b.BackgroundColor3=k==name and Tema.BgCardHover or Tema.BgCard end
         current.Text="Tema atual: "..name
         current.TextColor3=Tema.AcentoPrim
-        SubTitleLabel.Text="V65.1  /  "..name.."  •  TAB"
+        SubTitleLabel.Text="V64  /  "..name.."  •  TAB"
         Save.solicitar()
     end
     V.apply=apply
@@ -4627,7 +4627,7 @@ do
 end
 
 Save.pronto = true
-legenda(Pages.Farm,22,"V65.1 | NPC + NO + dialogo final | temas na aba Visual",24)
+legenda(Pages.Farm,22,"V64 | NPC + NO na troca opcional | temas na aba Visual",24)
 Auto.telemetria=legenda(Pages.Farm,23,"Aguardando batalha",150)
 local function telemetria(v)
     local t={}
@@ -4940,7 +4940,7 @@ function Auto.npcStatus(msg)
 end
 function Auto.npcReset()
     local n=Auto.npc
-    n.phase="idle"; n.next=0; n.attempts=0; n.openAttempts=0; n.started=0; n.lastText=nil; n.textSince=nil; n.lastAdvance=nil; n.endedAt=nil; n.clicked=false; n.postSpeech=nil
+    n.phase="idle"; n.next=0; n.attempts=0; n.openAttempts=0; n.started=0; n.lastText=nil; n.textSince=nil; n.lastAdvance=nil; n.endedAt=nil; n.clicked=false
 end
 function Auto.npcStop(msg)
     local n=Auto.npc
@@ -5089,79 +5089,6 @@ function Auto.optionalSwitchTick(now)
     else q.next=now+.75; atualizarStatus("Troca opcional | clique NO bloqueado") end
     return true
 end
--- V65.1: a fala final do treinador ainda pode manter UserHealthGui visivel.
--- Trate essa transicao antes do roteador de batalha, sem alterar o modo NPC V64.
-function Auto.npcPostDialogueTick(now)
-    local n=Auto.npc
-    if not (Config.FarmAtivo and Config.FarmNPC and Config.AutoBatalha)
-        or calibrandoChave or Heal.busy or Heal.hold or n.phase=="hold" then
-        n.postSpeech=nil
-        return false
-    end
-    if n.phase~="battle" and n.phase~="post" then
-        n.postSpeech=nil
-        return false
-    end
-
-    local prompt,chat,parts=Auto.dialogRoots()
-    -- Nunca clicar em perguntas Yes/No nem nos menus de equipe/mochila.
-    if prompt or not chat then n.postSpeech=nil; return false end
-    local v=Auto.get(true)
-    if v.party or v.bag or v.menu or v.fight or v.run or v.struggle
-        or v.hpState=="dead" or Auto.healthVisible(v.foe) then
-        n.postSpeech=nil
-        return false
-    end
-
-    local arrow=nil
-    for _,name in ipairs({"FrontGui","FullScreenFrontGui"}) do
-        local root=PlayerGui:FindFirstChild(name)
-        if root then
-            for _,o in ipairs(root:GetDescendants()) do
-                if o.Name=="ChatArrowPointer" and Auto.visible(o)
-                    and (not o:IsA("ImageLabel") or o.ImageTransparency<.99)
-                    and (not o:IsA("ImageButton") or o.ImageTransparency<.99) then
-                    arrow=o; break
-                end
-            end
-        end
-        if arrow then break end
-    end
-
-    local ending=Auto.dialogMatch(parts,{
-        "thatwasperfectexceptthepartwhereilost",
-        "exceptthepartwhereilost","whereilost"
-    })
-    -- A seta nativa de continuar tambem cobre outras falas finais do NPC
-    -- quando nao existem oponente nem controles de combate.
-    if not ending and not arrow then n.postSpeech=nil; return false end
-    local signature=table.concat(parts,"|")
-    local q=n.postSpeech
-    if not q or q.chat~=chat or q.signature~=signature then
-        q={chat=chat,signature=signature,since=now,next=0,tries=0}
-        n.postSpeech=q
-    end
-    Auto.guard.last=now
-    Auto.guard.attempts=0
-    if now-q.since<.65 or now<q.next then return true end
-    if q.tries>=6 then
-        Auto.npcStatus("Dialogo final sem resposta | avance manualmente")
-        return true
-    end
-    -- Alterna seta e caixa de fala; somente depois de verificar o dialogo.
-    local target=(arrow and q.tries%2==0) and arrow or chat
-    q.tries=q.tries+1
-    if Auto.partyClick(Auto.rect(target)) then
-        q.next=os.clock()+1.25
-        Auto.cache=nil
-        Auto.npcStatus("Encerrando fala do treinador | tentativa "..q.tries)
-    else
-        q.next=now+.8
-        Auto.npcStatus("Dialogo final | clique bloqueado")
-    end
-    return true
-end
-
 function Auto.npcTick(now)
     local n=Auto.npc
     if not Config.FarmNPC then Auto.npcReset(); return false end
@@ -5314,8 +5241,6 @@ function Auto.runIteration()
                 task.wait(.2); return
             end
         end
-        Auto.loop.phase="dialogo final NPC"
-        if Auto.npcPostDialogueTick(os.clock()) then task.wait(.18); return end
         if Auto.guard.hold and Config.FarmAtivo and not calibrandoChave and not Heal.hold then
             local now=os.clock()
             if not Auto.resumeGuard(now,Auto.get()) then
