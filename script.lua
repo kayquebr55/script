@@ -1,5 +1,5 @@
 -- =====================================================================
--- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v65.2)
+-- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v65.1)
 -- =====================================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -48,7 +48,6 @@ local Config = {
     FarmSemMato = true,
     ForcarCaverna = false,
     AutoBatalha = true,
-    AutoDynamax = false, -- uma tentativa por batalha, antes do golpe
     AutoTroca = true,
     AtaqueEstrategico = true,
     TrocaEstrategica = true,
@@ -530,7 +529,7 @@ local SubTitleLabel = Instance.new("TextLabel")
 SubTitleLabel.Size = UDim2.new(1, -60, 0, 14)
 SubTitleLabel.Position = UDim2.new(0, 26, 0, 23)
 SubTitleLabel.BackgroundTransparency = 1
-SubTitleLabel.Text = "V65.2  /  NPC + Dynamax  •  TAB"
+SubTitleLabel.Text = "V65.1  /  NPC + Auto No  •  TAB"
 SubTitleLabel.TextColor3 = Tema.TextoSec
 SubTitleLabel.Font = Enum.Font.Gotham
 SubTitleLabel.TextSize = 10
@@ -1633,67 +1632,6 @@ function Captura.runAtPoint(x,y)
     if not r then return false end
     return math.abs(x-r.x)<=r.w/2 and math.abs(y-r.y)<=r.h/2
 end
--- V65.2: reconhecer somente controles explicitamente identificados.
--- Nao usar coordenadas presumidas, nem selecionar Mega/Z-Move.
-function Auto.dynamaxControl(battle)
-    if not Auto.visible(battle) then return nil end
-    local labels={dynamax=true,dinamax=true,gigantamax=true,
-        usedynamax=true,usardynamax=true,usardinamax=true}
-    local names={dynamax=true,dynamaxbutton=true,dynamaxbtn=true,dynamaxicon=true,
-        dynamaxcontrol=true,dynamaxcontainer=true,dinamaxtoggle=true,dynamaxtoggle=true,
-        dinamax=true,dinamaxbutton=true,dinamaxbtn=true,gigantamax=true,gigantamaxbutton=true}
-    local function key(t)
-        return tostring(t or ""):lower():gsub("[%s_%-]","")
-    end
-    local function isMove(o)
-        local p=o
-        while p and p~=battle do
-            if p.Name:match("^Move[1-4]$") then return true end
-            p=p.Parent
-        end
-        return false
-    end
-    local candidates={}
-    local function add(r)
-        if r and not isMove(r.o) then candidates[r.o]=r end
-    end
-    for _,o in ipairs(battle:GetDescendants()) do
-        if Auto.visible(o) and not isMove(o) then
-            if names[key(o.Name)] then
-                local r=Auto.nativeButton(o)
-                if r then add(r)
-                else
-                    local only,ambiguous=nil,false
-                    for _,b in ipairs(o:GetDescendants()) do
-                        if b:IsA("GuiButton") then
-                            local hit=Auto.nativeButton(b)
-                            if hit then
-                                if only and only.o~=hit.o then ambiguous=true; break end
-                                only=hit
-                            end
-                        end
-                    end
-                    if not ambiguous then add(only) end
-                end
-            end
-            if (o:IsA("TextLabel") or o:IsA("TextButton"))
-                and o.TextTransparency<1 and labels[key(o.Text)] then
-                local p=o
-                while p and p~=battle do
-                    local r=Auto.nativeButton(p)
-                    if r then add(r); break end
-                    p=p.Parent
-                end
-            end
-        end
-    end
-    local result=nil
-    for _,r in pairs(candidates) do
-        if result then return nil end -- controle ambiguo: nao clicar
-        result=r
-    end
-    return result
-end
 function Auto.scan()
     local main=PlayerGui:FindFirstChild("MainGui")
     local back=PlayerGui:FindFirstChild("BackGui")
@@ -1761,9 +1699,6 @@ function Auto.scan()
         v.run=Captura.runControl(battle)
     end
     v.active=v.active or v.menu or v.fight~=nil or v.struggle~=nil or v.run~=nil
-    if Config.AutoDynamax and not Auto.dynamaxAttempted and (v.menu or v.fight) then
-        v.dynamax=Auto.dynamaxControl(battle)
-    end
     return v
 end
 function Auto.get(force)
@@ -1998,34 +1933,6 @@ function Auto.lastMove(view)
         local fallback=Auto.rankMoves(view,false)
         if fallback[1] then return fallback[1].r,fallback[1].slot end
     end
-end
--- Tentativa anterior ao ataque, sem consumir PP nem repetir clique na mesma batalha.
-function Auto.dynamaxTick(v,now)
-    if not Config.AutoDynamax then Auto.dynamaxWait=nil; return false end
-    if Auto.dynamaxWait then
-        if now<Auto.dynamaxWait then
-            atualizarStatus("Dynamax | aguardando menu atualizar")
-            return true
-        end
-        Auto.dynamaxWait=nil
-        Auto.cache=nil
-        return true -- a proxima iteracao relera os golpes
-    end
-    if Auto.dynamaxAttempted or not v.dynamax or v.hpState=="dead"
-        or v.party or v.bag or Auto.pending or Auto.hasPrompt() then return false end
-    local fresh=Auto.get(true)
-    if not fresh.dynamax or fresh.party or fresh.bag or fresh.hpState=="dead"
-        or fresh.ownName~=v.ownName or fresh.foeName~=v.foeName
-        or Auto.hasPrompt() then return false end
-    -- Uma unica tentativa; falha de interface nao impede o ataque normal.
-    Auto.dynamaxAttempted=true
-    if Auto.partyClick(fresh.dynamax) then
-        Auto.dynamaxWait=os.clock()+0.8
-        Auto.cache=nil
-        atualizarStatus("Dynamax | clique enviado, relendo golpes")
-        return true
-    end
-    return false
 end
 function Auto.attack(view)
     local ranked=Auto.rankMoves(view,Config.AtaqueEstrategico)
@@ -2273,7 +2180,6 @@ criarToggle("Patrulhar area de encontros", "AndarMato", 2, false)
 criarToggle("Explorar sem mato (automatico)", "FarmSemMato", 10, false)
 criarToggle("Forcar modo caverna", "ForcarCaverna", 11, false)
 criarToggle("Auto Batalha", "AutoBatalha", 3, false)
-criarToggle("Auto Dynamax | antes dos golpes", "AutoDynamax", 8, false)
 criarToggle("Auto Troca (0 HP)", "AutoTroca", 4, false)
 criarToggle("Pontuacao estrategica de golpes", "AtaqueEstrategico", 5, false)
 criarToggle("Troca estrategica (gasta turno)", "TrocaEstrategica", 6, false)
@@ -4295,7 +4201,7 @@ do
         for k,b in pairs(choices) do b.Text=(k==name and "[ATIVO]  " or "")..k; b.BackgroundColor3=k==name and Tema.BgCardHover or Tema.BgCard end
         current.Text="Tema atual: "..name
         current.TextColor3=Tema.AcentoPrim
-        SubTitleLabel.Text="V65.2  /  "..name.."  •  TAB"
+        SubTitleLabel.Text="V65.1  /  "..name.."  •  TAB"
         Save.solicitar()
     end
     V.apply=apply
@@ -4721,7 +4627,7 @@ do
 end
 
 Save.pronto = true
-legenda(Pages.Farm,22,"V65.2 | NPC + Auto Dynamax | temas na aba Visual",24)
+legenda(Pages.Farm,22,"V65.1 | NPC + NO + dialogo final | temas na aba Visual",24)
 Auto.telemetria=legenda(Pages.Farm,23,"Aguardando batalha",150)
 local function telemetria(v)
     local t={}
@@ -5521,7 +5427,6 @@ function Auto.runIteration()
                 if Auto.maybeOpenPPTeam(v) then if st.request then Auto.driveTeamOpen() end; return end
                 if Auto.xpRequest(v) then if st.request then Auto.driveTeamOpen() end; return end
                 if Auto.maybeOpenTeam(v) then if st.request then Auto.driveTeamOpen() end; return end
-                if Auto.dynamaxTick(v,agora) then return end
                 if v.struggle and not v.menu then
                     if agora-ultimoAtaque>=1.15 and Auto.click(v.struggle) then ultimoAtaque=os.clock(); atualizarStatus("Struggle | ultima alternativa") end
                 elseif v.menu then
@@ -5548,10 +5453,7 @@ function Auto.runIteration()
                 return
             end
             if emBatalhaConfirmada and agora-ultimoSinalBatalha<3 then atualizarStatus("Aguardando fim da batalha"); return end
-            if emBatalhaConfirmada then
-                Auto.dynamaxAttempted=nil; Auto.dynamaxWait=nil
-                Auto.reset(); Auto.resetStrategy(); ultimoFight=-math.huge; ultimoAtaque=-math.huge
-            end
+            if emBatalhaConfirmada then Auto.reset(); Auto.resetStrategy(); ultimoFight=-math.huge; ultimoAtaque=-math.huge end
             emBatalhaConfirmada=false
             if Config.FarmNPC and Auto.npcTick(agora) then return end
             if Auto.hasPrompt() then Auto.mapWalk={}; atualizarStatus("Mapa | aguardando dialogo do jogo"); return end
