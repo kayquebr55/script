@@ -1,5 +1,5 @@
 -- =====================================================================
--- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v68)
+-- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v68.1)
 -- =====================================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -167,6 +167,7 @@ function Save.snapshot()
     dados.config.FarmAtivo = false
     dados.config.FarmNPC = false
     dados.healProfiles = Save.healProfiles or {}
+    dados.colecaoPrintRev = Save.colecaoPrintRev or 0
     for _, nome in ipairs(Captura.nomes) do
         if not Save.catalogoOriginal[Captura.normalizar(nome)] then table.insert(dados.nomesExtras, nome) end
     end
@@ -242,6 +243,7 @@ function Save.carregar()
     Config.FarmNPC = false
     if type(dados.config)=="table" and Save.numero(dados.config.HealIntervalo,0.25,720) then Config.HealIntervalo=dados.config.HealIntervalo end
     Save.healProfiles=type(dados.healProfiles)=="table" and dados.healProfiles or {}
+    Save.colecaoPrintRev = tonumber(dados.colecaoPrintRev) or 0
     local catalogo = table.clone(Save.catalogoOriginal)
     if type(dados.nomesExtras) == "table" then
         for _, nome in ipairs(dados.nomesExtras) do
@@ -286,6 +288,48 @@ end
 Save.catalogoOriginal = {}
 for _, nome in ipairs(Captura.nomes) do Save.catalogoOriginal[Captura.normalizar(nome)] = nome end
 Save.carregar()
+
+-- Colecao da captura de tela de 11/12/2026. Importacao aditiva, uma vez por save.
+-- O sprite metalico repetido das boxes nao foi identificado com seguranca.
+if (Save.colecaoPrintRev or 0) < 1 then
+    local possuidos = {
+        "Swampert",
+        "Greninja",
+        "Regidrago",
+        "Gardevoir",
+        "Charizard",
+        "Toxtricity",
+        "Flaaffy",
+        "Carracosta",
+        "Gogoat",
+        "Kirlia",
+        "Loudred",
+        "Morpeko",
+        "Absol",
+        "Regieleki",
+        "Makuhita",
+        "Clefairy",
+        "Nosepass",
+        "Noibat",
+        "Talonflame",
+        "Iron Thorns",
+        "Magnemite",
+        "Blitzle",
+        "Togepi",
+        "Houndour",
+        "Gloom",
+        "Kabuto",
+        "Breloom",
+        "Cranidos",
+    }
+    for _, nome in ipairs(possuidos) do
+        local chave = Captura.normalizar(nome)
+        local canonico = Save.catalogoOriginal[chave]
+        if canonico then Captura.selecionados[chave] = canonico end
+    end
+    Save.colecaoPrintRev = 1
+    Save.colecaoPrintPendente = true
+end
 
 local statusAtual = Save.status
 
@@ -529,7 +573,7 @@ local SubTitleLabel = Instance.new("TextLabel")
 SubTitleLabel.Size = UDim2.new(1, -60, 0, 14)
 SubTitleLabel.Position = UDim2.new(0, 26, 0, 23)
 SubTitleLabel.BackgroundTransparency = 1
-SubTitleLabel.Text = "V68  /  Cura integrada  •  TAB"
+SubTitleLabel.Text = "V68.1  /  Colecao importada  •  TAB"
 SubTitleLabel.TextColor3 = Tema.TextoSec
 SubTitleLabel.Font = Enum.Font.Gotham
 SubTitleLabel.TextSize = 10
@@ -4539,7 +4583,7 @@ do
         for k,b in pairs(choices) do b.Text=(k==name and "[ATIVO]  " or "")..k; b.BackgroundColor3=k==name and Tema.BgCardHover or Tema.BgCard end
         current.Text="Tema atual: "..name
         current.TextColor3=Tema.AcentoPrim
-        SubTitleLabel.Text="V68  /  "..name.."  •  TAB"
+        SubTitleLabel.Text="V68.1  /  "..name.."  •  TAB"
         Save.solicitar()
     end
     V.apply=apply
@@ -4965,7 +5009,11 @@ do
 end
 
 Save.pronto = true
-legenda(Pages.Farm,22,"V68 | NPC + cura por intervalo | temas na aba Visual",24)
+if Save.colecaoPrintPendente then
+    Save.colecaoPrintPendente = false
+    Save.solicitar()
+end
+legenda(Pages.Farm,22,"V68.1 | NPC + cura por intervalo | temas na aba Visual",24)
 Auto.telemetria=legenda(Pages.Farm,23,"Aguardando batalha",150)
 local function telemetria(v)
     local t={}
