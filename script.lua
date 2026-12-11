@@ -1,5 +1,5 @@
 -- =====================================================================
--- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v67)
+-- KAYQUE-SCRIPTS | AUTO FARM, SMART BATTLE & AUTO HEAL (v68)
 -- =====================================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -32,7 +32,7 @@ local Config = {
     LearnSkipUnsafe = true,
     SmartBattle = true,
     Watchdog = true,
-    HealNeed = true,
+    HealNeed = false,
     HealDead = 2,
     HealPP = true,
     SmartRecovery = true,
@@ -42,7 +42,6 @@ local Config = {
     SmartRevive = false,
     PotionThreshold = 30,
     AutoHeal = false,
-    HealRoute = false, -- rota manual entre mapas, opcional
     HealIntervalo = 15,
     AndarMato = true,
     FarmNPC = false, -- selecao do treinador vale somente nesta sessao
@@ -530,7 +529,7 @@ local SubTitleLabel = Instance.new("TextLabel")
 SubTitleLabel.Size = UDim2.new(1, -60, 0, 14)
 SubTitleLabel.Position = UDim2.new(0, 26, 0, 23)
 SubTitleLabel.BackgroundTransparency = 1
-SubTitleLabel.Text = "V67  /  Portas e Tunel  •  TAB"
+SubTitleLabel.Text = "V68  /  Cura integrada  •  TAB"
 SubTitleLabel.TextColor3 = Tema.TextoSec
 SubTitleLabel.Font = Enum.Font.Gotham
 SubTitleLabel.TextSize = 10
@@ -2107,6 +2106,7 @@ local function criarToggle(texto, chaveConfig, ordem, destaque, pagina)
     end)
 
     Row.MouseButton1Click:Connect(function()
+        if ScreenGui:GetAttribute("HealBusy") and (chaveConfig=="FarmAtivo" or chaveConfig=="FarmNPC") then return end
         Config[chaveConfig] = not Config[chaveConfig]
         Save.solicitar()
         if chaveConfig == "FarmAtivo" then
@@ -3159,631 +3159,50 @@ local Heal={busy=false,hold=false,elapsed=0,manual=false,token=0,lastTick=nil}
 do
 local player,pg,VIM=LocalPlayer,PlayerGui,VirtualInputManager
 local frame=MainFrame
-local records,snapshots={},{}
-local healedDialog=false
-local current,entry,NEAR,COUNTER,EXIT,EXITNEXT
-Save.healProfiles=Save.healProfiles or {}
-local function pack(cf) return {cf:GetComponents()} end
-local function unpackCF(t)
-    if type(t)~="table" or #t~=12 then return nil end
-    for i=1,12 do if not Save.numero(t[i],-10000000,10000000) then return nil end end
-    local ok,cf=pcall(function() return CFrame.new(table.unpack(t)) end)
-    return ok and cf or nil
-end
-local function chunk()
-    local name
-    for _,o in ipairs(Workspace:GetChildren()) do
-        if o:IsA("Model") and o.Name:match("^chunk%d+$") then
-            if name then return nil end
-            name=o.Name
-        end
-    end
-    return name
-end
-local function profile()
-    local key=chunk()
-    local p=key and Save.healProfiles[key]
-    return type(p)=="table" and p or nil,key
-end
-local DoorRoute={}
-function DoorRoute.area()
-    local key=chunk()
-    if key then return key end
-    local names={}
-    for _,o in ipairs(Workspace:GetChildren()) do
-        if o:IsA("Model") and o.Name:match("^chunk%d+$") then names[#names+1]=o.Name end
-    end
-    table.sort(names)
-    return #names>0 and table.concat(names,"+") or "@passage"
-end
-local function routeKey(k)
-    return type(k)=="string" and (k=="@passage" or (k:match("^chunk%d+")~=nil and not k:find("[^%w+]")))
-end
-local function routeSteps(steps, origin)
-    if type(steps)~="table" or #steps>40 or not routeKey(origin) then return nil end
-    local key=origin
-    for _,step in ipairs(steps) do
-        if type(step)~="table" or step.fromKey~=key or not routeKey(step.toKey) or not unpackCF(step.to) then return nil end
-        if step.kind=="cross" or step.kind=="door" then
-            if not unpackCF(step.from) then return nil end
-            if step.kind=="door" and not unpackCF(step.door) then return nil end
-        elseif step.kind=="walk" then
-            if step.toKey~=key then return nil end
-        else return nil end
-        key=step.toKey
-    end
-    return key
-end
-local function routeReady(rt, key)
-    if type(rt)~="table" or rt.origin~=key or not routeKey(key) or not routeKey(rt.centerKey) or not unpackCF(rt.center) or not unpackCF(rt.originPoint) then return false end
-    if type(rt.out)~="table" or type(rt.back)~="table" then return false end
-    return routeSteps(rt.out,key)==rt.centerKey and routeSteps(rt.back,rt.centerKey)==key
-end
-local function ready(p,key)
-    if Config.HealRoute then return p and routeReady(p.route,key or chunk()) end
-    return p and unpackCF(p.door)~=nil and unpackCF(p.farm)~=nil
-end
-local function flat(v)
-    local a=Vector3.new(v.X,0,v.Z)
-    if a.Magnitude<.01 then return nil end
-    return a.Unit
-end
-local function getChar()
-    local c = player.Character
-    if not c then return nil end
-    local h = c:FindFirstChildOfClass("Humanoid")
-    local r = c:FindFirstChild("HumanoidRootPart")
-    if not h or not r or h.Health <= 0 then return nil end
-    return c,h,r
-end
-local function centerLoaded() return Workspace:FindFirstChild("PokeCenter") ~= nil end
-local function inside(r) return centerLoaded() and entry~=nil and (r.Position-entry).Magnitude<100 end
-local function outside(r) return not centerLoaded() and current~=nil and chunk()==current.key end
-local function visible(o)
-    if not o then return false end
-    while o and o~=pg do
-        if o:IsA("GuiObject") and not o.Visible then return false end
-        if o:IsA("LayerCollector") and not o.Enabled then return false end
-        o=o.Parent
-    end
-    return o==pg
-end
-local function freeToMove()
-    local main=pg:FindFirstChild("MainGui")
-    local front=pg:FindFirstChild("FrontGui")
-    if not main or not visible(main:FindFirstChild("Menu")) then return false end
-    for _,name in ipairs({"BattleGui","PartyBackdrop","BagBackdrop"}) do
-        if visible(main:FindFirstChild(name)) then return false end
-    end
-    return not (front and (visible(front:FindFirstChild("ChatBox")) or visible(front:FindFirstChild("YesOrNoPrompt"))))
-end
 local page=Pages.Cura
-legenda(page,0,"AUTO HEAL | pontos por mapa",24)
+legenda(page,0,"CURA AUTOMATICA | ROTA FIXA V2.3",28)
 criarToggle("Cura automatica por tempo", "AutoHeal",1,false,page)
-local hint=legenda(page,2,"Cura simples: marque porta e retorno no mesmo mapa. Para usar tunel/outro mapa, grave a Rota Manual abaixo, com Farm Geral desligado.",66)
-local points=legenda(page,3,"",50)
-local timer=legenda(page,4,"",28)
-local status=legenda(page,5,"Aguardando configuracao.",58)
-local function log(message)
-    status.Text=message
-    atualizarStatus("Cura | "..message)
-    local _,_,r=getChar()
-    local p=r and r.Position
-    table.insert(records,{t=os.clock(),message=message,chunk=chunk(),center=centerLoaded(),position=p and {p.X,p.Y,p.Z} or nil})
-    if #records>150 then table.remove(records,1) end
+local points=legenda(page,2,"Rota registrada: chunk24 > chunk25 > chunk24. Comece perto do treinador original.",58)
+local timer=legenda(page,3,"",32)
+local status=legenda(page,4,"Aguardando.",60)
+local function btn(order,txt,fn)
+    local b=Instance.new("TextButton",page); b.LayoutOrder=order; b.Size=UDim2.new(1,0,0,34); b.Text=txt; b.TextSize=12; b.Font=Enum.Font.GothamSemibold; b.TextColor3=Tema.TextoClaro; b.BackgroundColor3=Tema.BgCard; b.BorderSizePixel=0; Instance.new("UICorner",b).CornerRadius=UDim.new(0,7); b.Activated:Connect(fn); return b
 end
-local function valid(my,c)
-    return ScreenGui.Parent~=nil and Heal.busy and Heal.token==my and player.Character==c and (not Heal.wasFarm or Config.FarmAtivo) and (Heal.isManual or (Heal.isNeed and Config.HealNeed) or Config.AutoHeal)
-end
-local function btn(order,text,fn)
-    local b=Instance.new("TextButton",page)
-    b.LayoutOrder=order; b.Size=UDim2.new(1,0,0,32); b.Text=text; b.TextSize=12; b.Font=Enum.Font.GothamSemibold
-    b.TextColor3=Tema.TextoClaro; b.BackgroundColor3=Tema.BgCard; b.BorderSizePixel=0
-    Instance.new("UICorner",b).CornerRadius=UDim.new(0,6)
-    b.Activated:Connect(fn); return b
-end
-local function mark(field)
-    if Heal.busy or Config.FarmAtivo or calibrandoChave then log("Desligue Farm Geral antes de marcar."); return end
-    local c,_,r=getChar(); local p,key=profile()
-    if not c or not key or centerLoaded() or not freeToMove() then log("Abra o mapa correto e feche dialogos antes de marcar."); return end
-    p=p or {}; Save.healProfiles[key]=p
-    if field=="door" and not flat(r.CFrame.LookVector) then log("Olhe em direcao a porta."); return end
-    p[field]=pack(r.CFrame)
-    p.counter=nil; p.exit=nil
-    Save.solicitar(); log("Ponto salvo: "..field.." | "..key)
-end
-btn(6,"1. Marcar porta (fora, olhando para ela)",function() mark("door") end)
-btn(7,"2. Marcar retorno (no mato)",function() mark("farm") end)
-legenda(page,8,"Intervalo em minutos (0,25 a 720). Ex.: 15 = curar a cada 15 min de farm ativo.",36)
-local field=Instance.new("TextBox",page)
-field.LayoutOrder=9; field.Size=UDim2.new(1,0,0,34); field.Text=tostring(Config.HealIntervalo); field.PlaceholderText="Minutos"; field.ClearTextOnFocus=false
-field.TextColor3=Tema.TextoClaro; field.BackgroundColor3=Tema.BgCard; field.Font=Enum.Font.Gotham; field.TextSize=14; field.BorderSizePixel=0
-Instance.new("UICorner",field).CornerRadius=UDim.new(0,6)
-local function applyInterval()
-    local n=tonumber((field.Text:gsub(",",".")))
-    if not Save.numero(n,.25,720) then field.Text=tostring(Config.HealIntervalo); log("Intervalo invalido: use 0,25 a 720 minutos."); return end
-    Config.HealIntervalo=n; field.Text=tostring(n); Heal.elapsed=0; Heal.lastTick=nil; Save.solicitar(); log("Intervalo atualizado.")
-end
-field.FocusLost:Connect(applyInterval)
-btn(10,"Curar agora / testar ciclo",function()
-    if Heal.busy or calibrandoChave or Heal.routeDraft or Heal.doorDraft then return end
-    local p=profile()
-    if not ready(p) then log(Config.HealRoute and "Grave e salve a rota manual primeiro." or "Marque a porta e o retorno primeiro."); return end
-    if centerLoaded() then log("Inicie o ciclo do lado de fora."); return end
-    Heal.manual=true; Heal.hold=false; log("Teste solicitado; aguardando fim da batalha.")
-end)
-btn(11,"Cancelar cura / manter farm pausado",function()
-    Heal.token=Heal.token+1; Heal.manual=false; Heal.hold=true
-    local _,h,r=getChar(); if h and r and freeToMove() then h:MoveTo(r.Position) end
-    log("Cancelado. Farm bloqueado ate liberar manualmente.")
-end)
-btn(12,"Liberar farm apos corrigir",function()
-    if Heal.busy or centerLoaded() or not freeToMove() then log("Saia do centro e feche menus antes de liberar."); return end
-    Heal.hold=false; Heal.elapsed=0; Heal.lastTick=nil; log("Farm liberado. Novo intervalo iniciado.")
-end)
-criarToggle("Cura por necessidade (equipe observada)", "HealNeed",14,false,page)
-criarToggle("Cura se Pokemon ativo ficar sem PP", "HealPP",15,false,page)
-legenda(page,16,"Curar quando pelo menos N Pokemon estiverem derrotados (1 a 6). So conta HP confirmado recentemente.",50)
-local deadField=Instance.new("TextBox",page); deadField.LayoutOrder=17; deadField.Size=UDim2.new(1,0,0,34); deadField.Text=tostring(Config.HealDead); deadField.ClearTextOnFocus=false; deadField.TextColor3=Tema.TextoClaro; deadField.BackgroundColor3=Tema.BgCard; deadField.Font=Enum.Font.Gotham; deadField.TextSize=14; deadField.BorderSizePixel=0
-Instance.new("UICorner",deadField).CornerRadius=UDim.new(0,6)
-deadField.FocusLost:Connect(function() local n=tonumber(deadField.Text); if Save.numero(n,1,6) then Config.HealDead=math.floor(n); Save.solicitar() end; deadField.Text=tostring(Config.HealDead) end)
-btn(13,"Exportar diagnostico da cura",function()
-    local data=Save.http:JSONEncode({records=records,snapshots=snapshots,dialogueCompleted=healedDialog})
-    if type(writefile)=="function" and pcall(writefile,"Rebirth_AutoHeal_V43_"..os.time()..".json",data) then log("Diagnostico salvo.") else log("Nao foi possivel exportar.") end
-end)
--- V67: gravacao manual por etapas. Nenhuma acao de viagem durante a gravacao.
-local routeLabel=legenda(page,31,"Rota manual: nenhuma gravacao em andamento.",68)
-legenda(page,29,"ROTA MANUAL | tunel / outro mapa",28)
-criarToggle("Usar rota manual entre mapas", "HealRoute",30,false,page)
-local function routeMessage(msg)
-    routeLabel.Text=msg
-    log(msg)
-end
-local function recordPosition()
-    if Heal.busy or Config.FarmAtivo or calibrandoChave or Heal.doorDraft then routeMessage("Desligue Farm Geral e encerre a outra gravacao."); return nil end
-    local _,_,r=getChar()
-    local key=chunk()
-    if not r or not routeKey(key) or centerLoaded() or not freeToMove() then
-        routeMessage("Fique em uma area externa carregada e feche os dialogos."); return nil
-    end
-    return key,r.CFrame
-end
-local function draftList(d) return d.phase=="ida" and d.out or d.back end
-local function draftStatus(d, text)
-    routeMessage("Gravando "..d.phase.." | ida: "..#d.out.." | volta: "..#d.back.." | "..text)
-end
-btn(32,"1. Iniciar rota (ao lado do NPC)",function()
-    local key,cf=recordPosition(); if not key then return end
-    Heal.routeDraft={origin=key,originPoint=pack(cf),phase="ida",lastKey=key,lastPoint=pack(cf),out={},back={}}
-    draftStatus(Heal.routeDraft,"Vá ate a entrada do tunel.")
-end)
-btn(33,"2. Marcar antes da passagem (olhando para ela)",function()
-    local d=Heal.routeDraft; if not d then routeMessage("Inicie a gravacao primeiro."); return end
-    local key,cf=recordPosition(); if not key then return end
-    if d.pending then draftStatus(d,"Confirme a chegada da passagem anterior."); return end
-    if key~=d.lastKey then draftStatus(d,"Mapa diferente: volte ao ultimo mapa registrado."); return end
-    if #draftList(d)>=40 then draftStatus(d,"Limite de 40 etapas."); return end
-    if not flat(cf.LookVector) then draftStatus(d,"Olhe de frente para a passagem."); return end
-    d.pending={kind="cross",fromKey=key,from=pack(cf)}
-    draftStatus(d,"Atravesse manualmente e confirme do outro lado.")
-end)
-btn(34,"3. Confirmar chegada do outro lado",function()
-    local d=Heal.routeDraft; if not d or not d.pending then routeMessage("Marque a entrada antes de atravessar."); return end
-    local key,cf=recordPosition(); if not key then return end
-    local step=d.pending; local start=unpackCF(step.from)
-    if not start or (key==step.fromKey and (cf.Position-start.Position).Magnitude<7) then draftStatus(d,"Chegada muito proxima da entrada; avance ou use ponto a pe."); return end
-    step.toKey=key; step.to=pack(cf)
-    table.insert(draftList(d),step); d.pending=nil; d.lastKey=key; d.lastPoint=pack(cf)
-    draftStatus(d,"Chegada marcada. Repita 2/3 para outras passagens.")
-end)
-btn(35,"+ Marcar ponto a pe (corredor / curva)",function()
-    local d=Heal.routeDraft; if not d then routeMessage("Inicie a gravacao primeiro."); return end
-    local key,cf=recordPosition(); if not key then return end
-    local last=unpackCF(d.lastPoint)
-    if d.pending or key~=d.lastKey or not last then draftStatus(d,"Confirme a passagem primeiro; ponto a pe exige mesmo mapa."); return end
-    local distance=(cf.Position-last.Position).Magnitude
-    if distance<2 or distance>80 or #draftList(d)>=40 then draftStatus(d,"Marque pontos a cada 2 a 80 studs, no maximo 40 etapas."); return end
-    table.insert(draftList(d),{kind="walk",fromKey=key,toKey=key,to=pack(cf)})
-    d.lastPoint=pack(cf)
-    draftStatus(d,"Ponto a pe registrado.")
-end)
-btn(36,"4. Marcar porta do Centro (fora, olhando para ela)",function()
-    local d=Heal.routeDraft; if not d or d.phase~="ida" then routeMessage("Inicie a ida antes de marcar o Centro."); return end
-    local key,cf=recordPosition(); if not key then return end
-    if d.pending or key~=d.lastKey then draftStatus(d,"Confirme todas as passagens antes de marcar a porta."); return end
-    if not flat(cf.LookVector) then draftStatus(d,"Olhe de frente para a porta."); return end
-    d.centerKey=key; d.center=pack(cf); d.lastPoint=pack(cf); d.phase="volta"
-    draftStatus(d,"Agora volte manualmente. Use 2/3 nas passagens de retorno.")
-end)
-btn(37,"5. Salvar rota (de volta ao NPC)",function()
-    local d=Heal.routeDraft; if not d or d.phase~="volta" then routeMessage("Marque a porta do Centro primeiro."); return end
-    local key,cf=recordPosition(); if not key then return end
-    local origin=unpackCF(d.originPoint)
-    if d.pending or key~=d.origin or key~=d.lastKey or not origin or (cf.Position-origin.Position).Magnitude>12 then
-        draftStatus(d,"Volte ao local inicial do NPC e confirme todas as passagens."); return
-    end
-    local rt={origin=d.origin,originPoint=d.originPoint,centerKey=d.centerKey,center=d.center,out=d.out,back=d.back}
-    if not routeReady(rt,key) then draftStatus(d,"Rota incompleta ou inconsistente."); return end
-    local p=Save.healProfiles[key]; if type(p)~="table" then p={} end
-    p.route=rt; Save.healProfiles[key]=p; Heal.routeDraft=nil
-    Save.solicitar(); routeMessage("Rota salva para "..key..". Ative Usar rota manual e teste Curar agora.")
-end)
-btn(38,"Cancelar gravacao (manter rota anterior)",function()
-    Heal.routeDraft=nil; routeMessage("Gravacao cancelada. Rota salva anterior preservada.")
-end)
-local function waitFor(my,c,seconds,predicate)
-    local t=os.clock()
-    while valid(my,c) and os.clock()-t<seconds do
-        if predicate() then return true end
-        task.wait(.15)
-    end
-    return false
-end
--- Each route step starts in its recorded map. Never move to coordinates from a different map.
-local function routePlace(my,c,h,r,key,cf)
-    if not valid(my,c) or centerLoaded() or chunk()~=key or not freeToMove() or not cf then return false end
-    h:MoveTo(r.Position); r.CFrame=cf
-    local stableSince=nil
-    return waitFor(my,c,3,function()
-        if not centerLoaded() and chunk()==key and freeToMove() and (r.Position-cf.Position).Magnitude<5 then
-            stableSince=stableSince or os.clock()
-            return os.clock()-stableSince>=.5
-        end
-        stableSince=nil; return false
-    end)
-end
-local function routeCross(my,c,h,r,step)
-    local from,to=unpackCF(step.from),unpackCF(step.to)
-    local dir=from and flat(from.LookVector)
-    if not dir or not to or not routePlace(my,c,h,r,step.fromKey,from) then return false end
-    local targets={4.5,9,14,20,27}
-    local start=os.clock(); local nextMove=0; local ix=0; local stable=0
-    while valid(my,c) and os.clock()-start<25 do
-        local key=chunk()
-        local arrived=not centerLoaded() and key==step.toKey and freeToMove() and (r.Position-to.Position).Magnitude<4
-        if arrived then
-            stable=stable+1
-            if stable>=4 then h:MoveTo(r.Position); return true end
-        else stable=0 end
-        if not arrived and not centerLoaded() and key==step.fromKey and freeToMove() and os.clock()>=nextMove and ix<#targets then
-            -- Do not continue walking using source coordinates after a position jump.
-            if (r.Position-from.Position).Magnitude<=32 then
-                ix=ix+1; h:MoveTo(from.Position+dir*targets[ix]); nextMove=os.clock()+1.7
-            end
-        end
-        task.wait(.2)
-    end
-    return false
-end
--- V67: selected door positions and pathfinding inside the corridor.
-function DoorRoute.canMove(r)
-    if not r or r.Anchored or centerLoaded() then return false end
-    local main=pg:FindFirstChild("MainGui"); local f=pg:FindFirstChild("FrontGui")
-    for _,name in ipairs({"BattleGui","PartyBackdrop","BagBackdrop"}) do
-        if main and visible(main:FindFirstChild(name)) then return false end
-    end
-    return not (f and (visible(f:FindFirstChild("ChatBox")) or visible(f:FindFirstChild("YesOrNoPrompt"))))
-end
-function DoorRoute.position(o)
-    if o:IsA("BasePart") then return o.Position end
-    if o:IsA("Model") then return o:GetPivot().Position end
-end
-function DoorRoute.named(o)
-    local n=o.Name:lower()
-    return n=="door" or n=="rdoor" or n=="gate" or n=="entrance" or n=="exit" or n:match("^cavedoor")~=nil or n:match("^tunneldoor")~=nil
-end
-function DoorRoute.resolve(part)
-    if not part or not part:IsA("BasePart") or not part:IsDescendantOf(Workspace) then return nil end
-    local obj=part
-    for _=1,5 do
-        if not obj or obj==Workspace then break end
-        if DoorRoute.named(obj) and DoorRoute.position(obj) then return obj end
-        if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") then return nil end
-        obj=obj.Parent
-    end
-    return part -- explicitly selected geometry, even when named Part
-end
-function DoorRoute.candidates(r)
-    local a={}
-    for _,o in ipairs(Workspace:GetDescendants()) do
-        if DoorRoute.named(o) and (o:IsA("BasePart") or o:IsA("Model")) then
-            local pos=DoorRoute.position(o)
-            if pos and math.abs(pos.Y-r.Position.Y)<22 and (pos-r.Position).Magnitude<350 then
-                local parent=o.Parent; local nested=false
-                while parent and parent~=Workspace do
-                    if DoorRoute.named(parent) and DoorRoute.position(parent) then nested=true; break end
-                    parent=parent.Parent
-                end
-                if not nested then
-                    local duplicate=false
-                    for _,x in ipairs(a) do if (x.pos-pos).Magnitude<5 then duplicate=true; break end end
-                    if not duplicate then a[#a+1]={object=o,pos=pos,d=(pos-r.Position).Magnitude} end
-                end
-            end
-        end
-    end
-    table.sort(a,function(x,y) return x.d<y.d end)
-    return a
-end
-function DoorRoute.step(obj,r,walk)
-    local pos=DoorRoute.position(obj); if not pos then return nil end
-    local dir=flat(pos-r.Position) or flat(r.CFrame.LookVector); if not dir then return nil end
-    local approach=pos-dir*7
-    local ray=RaycastParams.new(); ray.FilterType=Enum.RaycastFilterType.Exclude
-    ray.FilterDescendantsInstances={player.Character,obj}
-    local hit=Workspace:Raycast(approach+Vector3.new(0,5,0),Vector3.new(0,-35,0),ray)
-    local floor=Workspace:Raycast(r.Position,Vector3.new(0,-14,0),ray)
-    local height=floor and math.clamp(r.Position.Y-floor.Position.Y,1.5,7) or 3
-    local y=hit and (hit.Position.Y+height) or r.Position.Y
-    if math.abs(pos.Y-r.Position.Y)<8 and math.abs(y-r.Position.Y)>7 then y=r.Position.Y end
-    approach=Vector3.new(approach.X,y,approach.Z)
-    local threshold=Vector3.new(pos.X,y,pos.Z)
-    return {kind="door",fromKey=DoorRoute.area(),from=pack(CFrame.lookAt(approach,approach+dir)),door=pack(CFrame.lookAt(threshold,threshold+dir)),walk=walk==true,name=obj.Name}
-end
-function DoorRoute.closeEnough(a,b,radius)
-    local delta=a-b
-    return Vector3.new(delta.X,0,delta.Z).Magnitude<=radius and math.abs(delta.Y)<=6
-end
-function DoorRoute.walkTo(alive,h,r,target)
-    if DoorRoute.closeEnough(r.Position,target,3) then return true end
-    local service=game:GetService("PathfindingService")
-    local path=service:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=4})
-    local ok=pcall(function() path:ComputeAsync(r.Position,target) end)
-    local points=ok and path.Status==Enum.PathStatus.Success and path:GetWaypoints() or nil
-    if not points then
-        if (r.Position-target).Magnitude>15 then return false end
-        points={{Position=target}}
-    end
-    local deadline=os.clock()+80
-    for _,wp in ipairs(points) do
-        if not alive() or not DoorRoute.canMove(r) or os.clock()>deadline then return false end
-        if wp.Action==Enum.PathWaypointAction.Jump then h.Jump=true end
-        h:MoveTo(wp.Position)
-        local t=os.clock()
-        while alive() and DoorRoute.canMove(r) and not DoorRoute.closeEnough(r.Position,wp.Position,2.5) and os.clock()-t<7 and os.clock()<deadline do task.wait(.12) end
-        if not alive() or not DoorRoute.closeEnough(r.Position,wp.Position,4) then return false end
-    end
-    return alive() and DoorRoute.closeEnough(r.Position,target,5)
-end
-function DoorRoute.cross(alive,h,r,step,record)
-    local from,door=unpackCF(step.from),unpackCF(step.door)
-    if not from or not door or DoorRoute.area()~=step.fromKey or not DoorRoute.canMove(r) then return false end
-    if step.walk then
-        log("Tunel | caminhando ate "..tostring(step.name))
-        if not DoorRoute.walkTo(alive,h,r,from.Position) then log("Caminho do tunel bloqueado."); return false end
-    else
-        h:MoveTo(r.Position); r.CFrame=from; task.wait(.65)
-    end
-    if not alive() or DoorRoute.area()~=step.fromKey or (r.Position-from.Position).Magnitude>8 then return false end
-    local dir=flat(door.LookVector); if not dir then return false end
-    local previous=r.Position; local jump=false; local stableAt=nil; local lastKey=nil
-    local started=os.clock(); local ix=0; local nextMove=0; local offsets={2,6,10,15,21}
-    local expected=not record and unpackCF(step.to) or nil
-    while alive() and os.clock()-started<28 do
-        local now=os.clock(); local key=DoorRoute.area(); local pos=r.Position
-        if (pos-previous).Magnitude>20 then jump=true end
-        local changed=(key~=step.fromKey or jump)
-        local matched=record or (key==step.toKey and expected and (pos-expected.Position).Magnitude<55)
-        if changed and matched and DoorRoute.canMove(r) then
-            if key~=lastKey or (pos-previous).Magnitude>1.3 then stableAt=now end
-            stableAt=stableAt or now
-            if now-stableAt>=1.1 then
-                h:MoveTo(pos)
-                if record then step.toKey=key; step.to=pack(r.CFrame) end
-                log("Passagem confirmada | "..key)
-                return true
-            end
-        else stableAt=nil end
-        if not changed and DoorRoute.canMove(r) and now>=nextMove and ix<#offsets and (pos-from.Position).Magnitude<38 then
-            ix=ix+1; h:MoveTo(door.Position+dir*offsets[ix]); nextMove=now+2
-        end
-        previous=pos; lastKey=key; task.wait(.15)
-    end
-    if alive() then h:MoveTo(r.Position) end
-    log("Porta sem transicao confirmada | "..tostring(step.name))
-    return false
-end
-local function routeFollow(my,c,h,r,steps,label)
-    for i,step in ipairs(steps) do
-        if not valid(my,c) or centerLoaded() or (step.kind=="door" and DoorRoute.area() or chunk())~=step.fromKey then log(label.." | mapa incorreto na etapa "..i); return false end
-        log(label.." | etapa "..i.."/"..#steps.." ("..step.kind..")")
-        local ok
-        if step.kind=="door" then
-            ok=DoorRoute.cross(function() return valid(my,c) end,h,r,step,false)
-        elseif step.kind=="cross" then
-            ok=routeCross(my,c,h,r,step)
-        else
-            local target=unpackCF(step.to)
-            if not target or not freeToMove() or (target.Position-r.Position).Magnitude>90 then return false end
-            h:MoveTo(target.Position)
-            ok=waitFor(my,c,15,function() return chunk()==step.toKey and not centerLoaded() and freeToMove() and (r.Position-target.Position).Magnitude<3 end)
-        end
-        if not ok then log(label.." | etapa "..i.." nao confirmada. Confira a marcacao."); return false end
-    end
-    return true
-end
-local function relativePath(root,obj)
-    local path={}
-    while obj and obj~=root do
-        table.insert(path,1,{name=obj.Name,class=obj.ClassName}); obj=obj.Parent
-    end
-    return obj==root and path or nil
-end
-local function exactPath(root,path)
-    if not root or type(path)~="table" then return nil end
-    for _,step in ipairs(path) do
-        local found=nil
-        for _,child in ipairs(root:GetChildren()) do
-            if child.Name==step.name and child.ClassName==step.class then
-                if found then return nil end
-                found=child
-            end
-        end
-        if not found then return nil end
-        root=found
-    end
-    return root
-end
-local function npcSnapshot(key,r)
-    if not Config.FarmNPC then return nil end
-    local n=Auto.npc
-    local root=Workspace:FindFirstChild(key)
-    if not n or not n.target or not n.part or not n.part:IsA("BasePart") or not n.part:IsDescendantOf(n.target) or not n.target:IsDescendantOf(Workspace) or (n.part.Position-r.Position).Magnitude>12 then return nil end
-    if not root or not n.target:IsDescendantOf(root) then root=Workspace end
-    return {rootName=root~=Workspace and key or false,modelPath=relativePath(root,n.target),partPath=relativePath(n.target,n.part),position=n.part.Position,hit=n.localHit,target=n.target,part=n.part}
-end
-local function restoreNPC(my,c,r,snap)
-    if not Config.FarmNPC then return true end
-    if not snap then return false end
-    local n=Auto.npc
-    local target,part
-    local ok=waitFor(my,c,8,function()
-        local root=Workspace
-        if snap.rootName then root=Workspace:FindFirstChild(snap.rootName) end
-        if snap.target and snap.target:IsDescendantOf(Workspace) and snap.part and snap.part:IsDescendantOf(snap.target) then
-            target,part=snap.target,snap.part
-        else
-            target=exactPath(root,snap.modelPath)
-            part=target and exactPath(target,snap.partPath)
-        end
-        return target and target:IsA("Model") and not Players:GetPlayerFromCharacter(target) and part and part:IsA("BasePart") and (part.Position-snap.position).Magnitude<10 and (part.Position-r.Position).Magnitude<=12
-    end)
-    if not ok then return false end
-    n.target=target; n.part=part; n.localHit=snap.hit
-    if Auto.npcReset then Auto.npcReset() end
-    return true
-end
--- Door wizard. It moves during calibration; farm must be disabled until done.
-DoorRoute.label=legenda(page,19,"Selecione portas reais; o assistente testa a passagem e grava a volta.",64)
-legenda(page,18,"V67 | ASSISTENTE DE PORTAS",26)
-function DoorRoute.message(txt)
-    DoorRoute.label.Text=txt; log(txt)
-end
-function DoorRoute.alive(d)
-    return ScreenGui.Parent~=nil and Heal.doorDraft==d and player.Character==d.character and not Config.FarmAtivo and not Heal.busy
-end
-function DoorRoute.clearPick(d)
-    if d and d.connection then d.connection:Disconnect(); d.connection=nil end
-end
-function DoorRoute.stop(d,msg)
-    DoorRoute.clearPick(d)
-    if Heal.doorDraft~=d then return end
-    Heal.doorDraft=nil; local _,h,r=getChar(); if h and r then h:MoveTo(r.Position) end
-    frame.Visible=true; DoorRoute.message(msg)
-end
-function DoorRoute.fail(d,msg)
-    DoorRoute.clearPick(d); d.running=false; frame.Visible=true
-    DoorRoute.message(msg.." | Selecione novamente ou cancele.")
-end
-function DoorRoute.tryAuto(d)
-    local _,_,r=getChar(); if not r or not DoorRoute.alive(d) then return end
-    local a=DoorRoute.candidates(r); local chosen=nil
-    if d.stage=="reverse1" or d.stage=="reverse2" then
-        if a[1] and a[1].d<18 and (not a[2] or a[2].d-a[1].d>5) then chosen=a[1].object end
-    elseif d.stage=="exit" then
-        local rev=d.back[1] and unpackCF(d.back[1].door)
-        local possible={}
-        for _,x in ipairs(a) do
-            if x.d>10 and rev and (x.pos-rev.Position).Magnitude>12 then possible[#possible+1]=x end
-        end
-        if #possible==1 then chosen=possible[1].object end
-    end
-    if chosen then task.defer(function() if DoorRoute.alive(d) and not d.running then DoorRoute.handle(d,chosen) end end)
-    else
-        frame.Visible=true
-        DoorRoute.message(({reverse1="Selecione a porta de VOLTA para o NPC, dentro do tunel.",exit="Selecione a outra porta do tunel (saida para a cidade).",reverse2="Selecione a porta de VOLTA para o tunel, na cidade.",center="Selecione a porta de entrada do Centro Pokemon."})[d.stage] or "Selecione a porta atual.")
-    end
-end
-function DoorRoute.handle(d,obj)
-    if not DoorRoute.alive(d) or d.running then return end
-    local c,h,r=getChar(); if c~=d.character then return end
-    d.running=true; frame.Visible=false
-    local stage=d.stage
-    local ok,err=pcall(function()
-        local step=DoorRoute.step(obj,r,stage=="exit" or stage=="reverse1")
-        if not step then DoorRoute.fail(d,"Porta invalida"); return end
-        if stage=="entry" or stage=="exit" then
-            if not DoorRoute.cross(function() return DoorRoute.alive(d) end,h,r,step,true) then
-                if DoorRoute.alive(d) then DoorRoute.fail(d,"Travessia nao confirmada; reinicie se mudou de mapa") end
-                return
-            end
-            table.insert(d.out,step); d.stage=stage=="entry" and "reverse1" or "reverse2"
-        elseif stage=="reverse1" or stage=="reverse2" then
-            local forward=d.out[#d.out]
-            if step.fromKey~=forward.toKey then DoorRoute.fail(d,"Mapa de retorno incorreto"); return end
-            step.toKey=forward.fromKey; step.to=forward.from
-            table.insert(d.back,1,step)
-            d.stage=stage=="reverse1" and "exit" or "center"
-        elseif stage=="center" then
-            local centerKey=chunk()
-            if not centerKey or centerKey~=step.fromKey then DoorRoute.fail(d,"Centro precisa estar em mapa externo carregado"); return end
-            local rt={origin=d.origin,originPoint=d.originPoint,centerKey=centerKey,center=step.from,out=d.out,back=d.back}
-            if not routeReady(rt,d.origin) then DoorRoute.fail(d,"Rota inconsistente"); return end
-            d.stage="returning"; DoorRoute.message("Testando volta ao NPC antes de salvar.")
-            for _,rev in ipairs(rt.back) do
-                if not DoorRoute.cross(function() return DoorRoute.alive(d) end,h,r,rev,false) then
-                    DoorRoute.stop(d,"Retorno nao confirmado. Rota anterior preservada; volte ao NPC para novo teste."); return
-                end
-            end
-            if not DoorRoute.alive(d) or chunk()~=d.origin then DoorRoute.stop(d,"Retorno ao mapa original nao confirmado"); return end
-            local cf=unpackCF(d.originPoint)
-            h:MoveTo(r.Position); r.CFrame=cf; task.wait(.7)
-            if not DoorRoute.alive(d) or (r.Position-cf.Position).Magnitude>10 then DoorRoute.stop(d,"Posicao original nao confirmada"); return end
-            local p=Save.healProfiles[d.origin]; if type(p)~="table" then p={} end
-            p.route=rt; Save.healProfiles[d.origin]=p
-            Config.HealRoute=true; Save.solicitar()
-            for _,refresh in ipairs(Save.visual.refresh) do pcall(refresh,false) end
-            -- Restore the selected NPC if its original model was unloaded during calibration.
-            local restored=not Config.FarmNPC
-            if d.npc and Auto.npc then
-                local snap=d.npc; local untilTime=os.clock()+6
-                while DoorRoute.alive(d) and os.clock()<untilTime do
-                    local root=snap.rootName and Workspace:FindFirstChild(snap.rootName) or Workspace
-                    local target=exactPath(root,snap.modelPath)
-                    local part=target and exactPath(target,snap.partPath)
-                    if target and target:IsA("Model") and not Players:GetPlayerFromCharacter(target) and part and part:IsA("BasePart") and (part.Position-snap.position).Magnitude<10 and (part.Position-r.Position).Magnitude<=12 then
-                        Auto.npc.target=target; Auto.npc.part=part; Auto.npc.localHit=snap.hit; Auto.npcReset(); restored=true; break
-                    end
-                    task.wait(.2)
-                end
-            end
-            DoorRoute.stop(d,restored and "Rota salva e ativada. Clique Curar agora para testar o ciclo completo." or "Rota salva e ativada. Marque o NPC novamente e clique Curar agora.")
-            return
-        else DoorRoute.fail(d,"Etapa invalida"); return end
-        d.running=false
-        if DoorRoute.alive(d) then DoorRoute.tryAuto(d) end
-    end)
-    if not ok and DoorRoute.alive(d) then DoorRoute.fail(d,"Erro: "..tostring(err):sub(1,100)) end
-end
-btn(22,"1. Iniciar assistente no local do NPC",function()
-    if Heal.busy or Config.FarmAtivo or calibrandoChave or Heal.routeDraft or Heal.doorDraft then DoorRoute.message("Desligue Farm Geral e encerre outras rotas."); return end
-    local c,_,r=getChar(); local k=chunk()
-    if not c or not k or centerLoaded() or not freeToMove() then DoorRoute.message("Comece no exterior, ao lado do treinador."); return end
-    Heal.doorDraft={character=c,origin=k,originPoint=pack(r.CFrame),stage="entry",out={},back={},npc=npcSnapshot(k,r)}
-    DoorRoute.message("Clique Selecionar porta e depois na entrada do tunel.")
-end)
-btn(23,"2. Selecionar porta atual (clique no mapa)",function()
-    local d=Heal.doorDraft; if not d or d.running or not DoorRoute.alive(d) then return end
-    DoorRoute.clearPick(d); frame.Visible=false
-    task.delay(.25,function()
-        if not DoorRoute.alive(d) or d.running then return end
-        local mouse=player:GetMouse()
-        d.connection=mouse.Button1Down:Connect(function()
-            if not DoorRoute.alive(d) then DoorRoute.clearPick(d); return end
-            if frame.Visible then return end
-            local obj=DoorRoute.resolve(mouse.Target)
-            if not obj then return end
-            DoorRoute.clearPick(d)
-            task.defer(function() DoorRoute.handle(d,obj) end)
-        end)
-    end)
-end)
-btn(24,"Cancelar assistente de portas",function()
-    local d=Heal.doorDraft; if d then DoorRoute.stop(d,"Assistente cancelado. Rota anterior preservada.") end
-end)
-ScreenGui.Destroying:Connect(function() DoorRoute.clearPick(Heal.doorDraft); Heal.doorDraft=nil end)
+local records,snapshots={},{}
+local current,entry,NEAR,COUNTER,EXIT,EXITNEXT
+local healedDialog=false
+local R={
+    origin=CFrame.new(1193.400390625,53.69987487792969,-705.3991088867188,-0.64899742603302,0,-0.7607905864715576,0,1,0,0.7607905864715576,0,-0.64899742603302),
+    tunnelFrom=Vector3.new(806.5724487304688,53.700103759765628,-621.20166015625),
+    tunnelDoor=Vector3.new(800.2412109375,56.34722900390625,-621.9813232421875),
+    tunnelArrival=Vector3.new(-364.05841064453127,37.699920654296878,1468.19580078125),
+    centerFrom=Vector3.new(-478.1241455078125,44.85984802246094,1415.532470703125),
+    centerDoor=Vector3.new(-484.33526611328127,45.39996337890625,1416.6470947265626),
+}
+local miniStatus=Instance.new("TextLabel",ScreenGui)
+miniStatus.Size=UDim2.fromOffset(310,54); miniStatus.Position=UDim2.new(0,18,1,-75)
+miniStatus.BackgroundColor3=Color3.fromRGB(18,24,34); miniStatus.BackgroundTransparency=.1
+miniStatus.TextColor3=Color3.fromRGB(227,235,248); miniStatus.TextWrapped=true
+miniStatus.TextSize=12; miniStatus.Font=Enum.Font.GothamSemibold; miniStatus.Active=false
+miniStatus.Visible=false; Instance.new("UICorner",miniStatus).CornerRadius=UDim.new(0,8)
+
+local function log(s) status.Text=s; miniStatus.Text=s; atualizarStatus("Cura | "..s); print("[Kayque Cura] "..s); records[#records+1]={t=os.clock(),message=s}; if #records>150 then table.remove(records,1) end end
+local function flat(v) local a=Vector3.new(v.X,0,v.Z); return a.Magnitude>.01 and a.Unit or nil end
+local function unpackCF(t) return type(t)=="table" and #t==12 and CFrame.new(table.unpack(t)) or nil end
+local function getChar() local c=player.Character; local h=c and c:FindFirstChildOfClass("Humanoid"); local r=c and c:FindFirstChild("HumanoidRootPart"); if h and r and h.Health>0 then return c,h,r end end
+local function centerLoaded() return Workspace:FindFirstChild("PokeCenter")~=nil end
+local function chunk() local name; for _,o in ipairs(Workspace:GetChildren()) do if o:IsA("Model") and o.Name:match("^chunk%d+$") then if name then return nil end; name=o.Name end end; return name end
+local function loaded(k) return Workspace:FindFirstChild(k)~=nil end
+local function inside(r) return centerLoaded() and entry~=nil and (r.Position-entry).Magnitude<100 end
+local function outside(r) return not centerLoaded() and current~=nil and loaded(current.key) and (r.Position-R.centerFrom).Magnitude<100 end
+local function visible(o) if not o then return false end; while o and o~=pg do if o:IsA("GuiObject") and not o.Visible then return false end; if o:IsA("LayerCollector") and not o.Enabled then return false end; o=o.Parent end; return o==pg end
+local function freeToMove() local main=pg:FindFirstChild("MainGui"); local front=pg:FindFirstChild("FrontGui"); if not main or not visible(main:FindFirstChild("Menu")) then return false end; for _,n in ipairs({"BattleGui","PartyBackdrop","BagBackdrop"}) do if visible(main:FindFirstChild(n)) then return false end end; return not(front and (visible(front:FindFirstChild("ChatBox")) or visible(front:FindFirstChild("YesOrNoPrompt")))) end
+local function valid(my,c) return ScreenGui.Parent~=nil and Heal.busy and Heal.token==my and player.Character==c and c:FindFirstChildOfClass("Humanoid")~=nil and c:FindFirstChildOfClass("Humanoid").Health>0 end
+local function waitFor(my,c,seconds,predicate) local t=os.clock(); while valid(my,c) and os.clock()-t<seconds do if predicate() then return true end; task.wait(.15) end; return false end
+local function facing(pos,target) local d=flat(target-pos); return d and CFrame.lookAt(pos,pos+d) end
+
 local function enterCenter(my,c,h,r)
-    if not outside(r) or not freeToMove() then log("Exterior ou menu nao confirmado."); return false end
+    if not outside(r) or not freeToMove() then log("Aguardando menu externo."); if not waitFor(my,c,12,function() return outside(r) and freeToMove() end) then return false end end
     local door=unpackCF(current.p.door); local dir=door and flat(door.LookVector)
     if not dir then log("Porta invalida."); return false end
     local pos=door.Position
@@ -3986,17 +3405,75 @@ local function go(my,c,h,r,point,timeout)
     if valid(my,c) and inside(r) and freeToMove() then h:MoveTo(r.Position) end
     return ok and (r.Position-point).Magnitude<3
 end
+-- Procura o menu mesmo quando estiver em outro container da GUI.
 local function prompt()
-    local f=front()
-    local p=f and f:FindFirstChild("YesOrNoPrompt")
-    if visible(p) and boxRect(p) then return p end
+    for _,root in ipairs(pg:GetChildren()) do
+        if root~=ScreenGui and root:IsA("LayerCollector") then
+            for _,p in ipairs(root:GetDescendants()) do
+                local n=normalize(p.Name)
+                if (n=="yesornoprompt" or n=="yesnoprompt" or n=="yesnomenu") and visible(p) then
+                    if boxRect(p) then return p end
+                    for _,o in ipairs(p:GetDescendants()) do
+                        if o:IsA("GuiObject") and boxRect(o) then return p end
+                    end
+                end
+            end
+        end
+    end
 end
 local function choices()
     local p=prompt()
-    if not p then return nil,nil,nil end
+    if not p then return nil,nil end
     local yes=p:FindFirstChild("YesButton",true)
-    if not (yes and yes:IsA("GuiButton") and visible(yes) and boxRect(yes)) then yes=nil end
-    return yes,p
+    if yes and yes:IsA("GuiObject") and boxRect(yes) then return yes,p end
+    for _,o in ipairs(p:GetDescendants()) do
+        if o:IsA("GuiObject") and boxRect(o) then
+            local n=normalize(o.Name)
+            if n=="yes" or n=="yesbutton" then return o,p end
+        end
+    end
+    for _,w in ipairs(words(p)) do
+        local n=normalize(w.text)
+        if (n=="yes" or n=="?es" or n=="sim") and boxRect(w.o) then return w.o,p end
+    end
+    -- O menu tem duas alternativas verticais: a superior e Yes.
+    local buttons={}
+    for _,o in ipairs(p:GetDescendants()) do
+        if o:IsA("GuiButton") and boxRect(o) and o.AbsoluteSize.Y>=18 then
+            buttons[#buttons+1]=o
+        end
+    end
+    if #buttons==2 then
+        table.sort(buttons,function(a,b) return a.AbsolutePosition.Y<b.AbsolutePosition.Y end)
+        if math.abs(buttons[1].AbsolutePosition.X-buttons[2].AbsolutePosition.X)<30 and buttons[2].AbsolutePosition.Y-buttons[1].AbsolutePosition.Y>15 then
+            return buttons[1],p
+        end
+    end
+    return nil,p
+end
+local function yesPoint(yes,p,attempt)
+    local cam=Workspace.CurrentCamera
+    if not cam then return nil end
+    local vp=cam.ViewportSize
+    local inset=GuiService:GetGuiInset()
+    local x,y
+    if yes and attempt%4~=0 then
+        x,y=boxRect(yes)
+        if x then
+            if attempt%4==2 then y=y-inset.Y end
+            if attempt%4==3 then y=y+inset.Y end
+            return x,y,"botao"
+        end
+    end
+    if p and p:IsA("GuiObject") then
+        local cx,cy=boxRect(p); local z=p.AbsoluteSize
+        if cx and z.X>=vp.X*.07 and z.X<=vp.X*.35 and z.Y>=vp.Y*.12 and z.Y<=vp.Y*.55 then
+            return cx,cy-z.Y*.22,"parte superior do menu"
+        end
+    end
+    -- Layout observado no dialogo de cura: Yes na opcao superior.
+    local offset=({0,inset.Y,-inset.Y,0})[(attempt-1)%4+1]
+    return vp.X*.776,vp.Y*.411+offset,"posicao relativa"
 end
 local function interactionIndicator()
     local main=pg:FindFirstChild("MainGui")
@@ -4095,49 +3572,68 @@ local function heal(my,c,h,r)
         frame.Visible=true
         log("Clique na enfermeira; continuarei ao abrir a conversa (30s).")
         capture("sem_dialogo")
-        if not waitFor(my,c,30,opened) then log("Conversa nao iniciada. Exporte o JSON."); return false end
+        if not waitFor(my,c,30,opened) then log("Conversa nao iniciada. Veja o Output."); return false end
         frame.Visible=false
     end
     capture("inicio_dialogo")
     local accepted=false
     local sentYes=false
     local attempts=0
-    local lastInput=-math.huge
+    local lastInput=os.clock()
+    local promptSince=nil
+    local goneSince=nil
+    local fallbackNotice=false
     local stableMenu=nil
     local start=os.clock()
     local lastText=""
     local lastChange=os.clock()
     local lastAdvance=-math.huge
-    while valid(my,c) and inside(r) and os.clock()-start<100 do
+    log("Dialogo aberto | procurando Yes.")
+    while valid(my,c) and os.clock()-start<150 do
+        if not entry or (r.Position-entry).Magnitude>=100 then
+            log("Personagem saiu da area de cura."); return false
+        end
         local now=os.clock()
         local box=chat()
         local yes,p=choices()
         local txt=dialogueText(box)
-        if txt~=lastText then
-            lastText=txt; lastChange=now
+        local plain=txt:gsub("%s","")
+        local question=plain:find("restyour",1,true) or plain:find("restyourmonster",1,true) or plain:find("liketorest",1,true)
+        if txt~=lastText then lastText=txt; lastChange=now end
+        local asking=p~=nil or (question and not accepted)
+        if not accepted and (plain:find("fullyhealed",1,true) or plain:find("restoredtofullhealth",1,true) or plain:find("restoredyour",1,true)) then
+            accepted=true; log("Dialogo de restauracao reconhecido.")
         end
-        -- A sent click alone does not prove confirmation: wait for the prompt to disappear.
-        if sentYes and not p and not accepted then
-            accepted=true
-            lastChange=now
-            capture("yes_fechou")
-            log("Yes desapareceu apos clique; aguardando fim do dialogo.")
+        if asking then goneSince=nil
+        elseif sentYes and not accepted then
+            goneSince=goneSince or now
+            if now-goneSince>=.85 then
+                accepted=true; lastChange=now
+                capture("yes_fechou")
+                log("Confirmacao desapareceu; aguardando fim do dialogo.")
+            end
         end
-        if p then
+        if asking then
             stableMenu=nil
-            if yes and not accepted and now-lastInput>1.8 then
-                if attempts>=3 then frame.Visible=true; log("Yes sem resposta. Exporte o JSON."); capture("yes_sem_resposta"); return false end
+            promptSince=promptSince or now
+            if not accepted and attempts<12 and now-lastInput>=1.25 then
                 attempts=attempts+1
-                capture("yes_tentativa_"..attempts)
-                if clickObj(my,c,yes) then sentYes=true; log("YesButton: tentativa "..attempts) end
-                lastInput=now
-            elseif not yes and now-lastInput>3 then
-                frame.Visible=true; log("Confirmacao sem YesButton reconhecido. Exporte."); capture("prompt_sem_yes"); return false
+                local x,y,method=yesPoint(yes,p,attempts)
+                if x and y then
+                    capture("yes_tentativa_"..attempts)
+                    if click(my,c,x,y) then sentYes=true end
+                    log("Yes "..attempts.."/12 | "..method)
+                end
+                lastInput=os.clock()
+            elseif attempts>=12 and not fallbackNotice then
+                fallbackNotice=true
+                log("Yes sem resposta | confirme manualmente.")
             end
         elseif box then
+            promptSince=nil
             stableMenu=nil
             -- Never advance a page while letters are still changing.
-            if now-lastChange>=.65 and now-lastAdvance>=1.3 and now-lastInput>=1.2 then
+            if (not sentYes or accepted) and now-lastChange>=.65 and now-lastAdvance>=1.3 and now-lastInput>=1.2 then
                 capture("avanco_dialogo")
                 local f=front()
                 local arrow=f and f:FindFirstChild("ChatArrowPointer")
@@ -4145,7 +3641,7 @@ local function heal(my,c,h,r)
                 else clickObj(my,c,box) end
                 lastInput=now; lastAdvance=now
             end
-        elseif accepted and freeToMove() then
+        elseif accepted and inside(r) and freeToMove() then
             stableMenu=stableMenu or now
             if now-stableMenu>=4 then
                 healedDialog=true; frame.Visible=true
@@ -4157,7 +3653,7 @@ local function heal(my,c,h,r)
         task.wait(.15)
     end
     if valid(my,c) then
-        frame.Visible=true; log("Cura nao confirmada; nao sairei automaticamente. Exporte."); capture("timeout_cura")
+        frame.Visible=true; log("Cura nao confirmada; nao sairei automaticamente. Veja o Output."); capture("timeout_cura")
     end
     return false
 end
@@ -4172,49 +3668,390 @@ local function leave(my,c,h,r)
     log("Saida confirmada pelo jogo."); return true
 end
 
-local function returnFarm(my,c,h,r)
-    if not outside(r) or not freeToMove() then log("Saida nao confirmada."); return false end
-    local target=unpackCF(current.p.farm)
-    if not target then log("Retorno invalido."); return false end
-    h:MoveTo(r.Position); r.CFrame=target
-    task.wait(.8)
-    if not valid(my,c) then return false end
-    if not outside(r) or (r.Position-target.Position).Magnitude>=10 then log("Retorno nao confirmado."); return false end
+
+-- Transitions are confirmed by both map and proximity to the recorded arrival.
+local DoorRoute={}
+local function pack(cf) return {cf:GetComponents()} end
+function DoorRoute.area()
+    local key=chunk(); if key then return key end
+    local names={}
+    for _,o in ipairs(Workspace:GetChildren()) do
+        if o:IsA("Model") and o.Name:match("^chunk%d+$") then names[#names+1]=o.Name end
+    end
+    table.sort(names)
+    return #names>0 and table.concat(names,"+") or "@passage"
+end
+function DoorRoute.canMove(r)
+    if not r or r.Anchored or centerLoaded() then return false end
+    local main=pg:FindFirstChild("MainGui"); local f=pg:FindFirstChild("FrontGui")
+    for _,name in ipairs({"BattleGui","PartyBackdrop","BagBackdrop"}) do
+        if main and visible(main:FindFirstChild(name)) then return false end
+    end
+    return not (f and (visible(f:FindFirstChild("ChatBox")) or visible(f:FindFirstChild("YesOrNoPrompt"))))
+end
+function DoorRoute.position(o)
+    if o:IsA("BasePart") then return o.Position end
+    if o:IsA("Model") then return o:GetPivot().Position end
+end
+function DoorRoute.named(o)
+    local n=o.Name:lower()
+    return n=="door" or n=="rdoor" or n=="gate" or n=="entrance" or n=="exit" or n:match("^cavedoor")~=nil or n:match("^tunneldoor")~=nil
+end
+function DoorRoute.resolve(part)
+    if not part or not part:IsA("BasePart") or not part:IsDescendantOf(Workspace) then return nil end
+    local obj=part
+    for _=1,5 do
+        if not obj or obj==Workspace then break end
+        if DoorRoute.named(obj) and DoorRoute.position(obj) then return obj end
+        if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") then return nil end
+        obj=obj.Parent
+    end
+    return part -- explicitly selected geometry, even when named Part
+end
+function DoorRoute.candidates(r)
+    local a={}
+    for _,o in ipairs(Workspace:GetDescendants()) do
+        if DoorRoute.named(o) and (o:IsA("BasePart") or o:IsA("Model")) then
+            local pos=DoorRoute.position(o)
+            if pos and math.abs(pos.Y-r.Position.Y)<22 and (pos-r.Position).Magnitude<350 then
+                local parent=o.Parent; local nested=false
+                while parent and parent~=Workspace do
+                    if DoorRoute.named(parent) and DoorRoute.position(parent) then nested=true; break end
+                    parent=parent.Parent
+                end
+                if not nested then
+                    local duplicate=false
+                    for _,x in ipairs(a) do if (x.pos-pos).Magnitude<5 then duplicate=true; break end end
+                    if not duplicate then a[#a+1]={object=o,pos=pos,d=(pos-r.Position).Magnitude} end
+                end
+            end
+        end
+    end
+    table.sort(a,function(x,y) return x.d<y.d end)
+    return a
+end
+function DoorRoute.step(obj,r,walk)
+    local pos=DoorRoute.position(obj); if not pos then return nil end
+    local dir=flat(pos-r.Position) or flat(r.CFrame.LookVector); if not dir then return nil end
+    local approach=pos-dir*7
+    local ray=RaycastParams.new(); ray.FilterType=Enum.RaycastFilterType.Exclude
+    ray.FilterDescendantsInstances={player.Character,obj}
+    local hit=Workspace:Raycast(approach+Vector3.new(0,5,0),Vector3.new(0,-35,0),ray)
+    local floor=Workspace:Raycast(r.Position,Vector3.new(0,-14,0),ray)
+    local height=floor and math.clamp(r.Position.Y-floor.Position.Y,1.5,7) or 3
+    local y=hit and (hit.Position.Y+height) or r.Position.Y
+    if math.abs(pos.Y-r.Position.Y)<8 and math.abs(y-r.Position.Y)>7 then y=r.Position.Y end
+    approach=Vector3.new(approach.X,y,approach.Z)
+    local threshold=Vector3.new(pos.X,y,pos.Z)
+    return {kind="door",fromKey=DoorRoute.area(),from=pack(CFrame.lookAt(approach,approach+dir)),door=pack(CFrame.lookAt(threshold,threshold+dir)),walk=walk==true,name=obj.Name}
+end
+function DoorRoute.closeEnough(a,b,radius)
+    local delta=a-b
+    return Vector3.new(delta.X,0,delta.Z).Magnitude<=radius and math.abs(delta.Y)<=6
+end
+function DoorRoute.walkTo(alive,h,r,target)
+    if DoorRoute.closeEnough(r.Position,target,3) then return true end
+    local service=game:GetService("PathfindingService")
+    local path=service:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=4})
+    local ok=pcall(function() path:ComputeAsync(r.Position,target) end)
+    local points=ok and path.Status==Enum.PathStatus.Success and path:GetWaypoints() or nil
+    if not points then
+        if (r.Position-target).Magnitude>15 then return false end
+        points={{Position=target}}
+    end
+    local deadline=os.clock()+80
+    for _,wp in ipairs(points) do
+        if not alive() or not DoorRoute.canMove(r) or os.clock()>deadline then return false end
+        if wp.Action==Enum.PathWaypointAction.Jump then h.Jump=true end
+        h:MoveTo(wp.Position)
+        local t=os.clock()
+        while alive() and DoorRoute.canMove(r) and not DoorRoute.closeEnough(r.Position,wp.Position,2.5) and os.clock()-t<7 and os.clock()<deadline do task.wait(.12) end
+        if not alive() or not DoorRoute.closeEnough(r.Position,wp.Position,4) then return false end
+    end
+    return alive() and DoorRoute.closeEnough(r.Position,target,5)
+end
+
+local function place(my,c,h,r,cf,k)
+    if not valid(my,c) or not cf or not loaded(k) or not DoorRoute.canMove(r) then return false end
+    h:MoveTo(r.Position); r.CFrame=cf
+    return waitFor(my,c,4,function() return loaded(k) and DoorRoute.canMove(r) and (r.Position-cf.Position).Magnitude<8 end)
+end
+local function exactDoor(key,expected)
+    local chunkModel=Workspace:FindFirstChild(key)
+    local door=chunkModel and chunkModel:FindFirstChild("Door")
+    local main=door and door:FindFirstChild("Main")
+    if main and main:IsA("BasePart") and (main.Position-expected).Magnitude<12 then return main end
+    -- Only accept nearby door geometry; never use a distant similarly named door.
+    local best,dist=nil,12
+    if chunkModel then
+        for _,o in ipairs(chunkModel:GetDescendants()) do
+            if o:IsA("BasePart") and (o.Name=="Main" and o.Parent and DoorRoute.named(o.Parent) or DoorRoute.named(o)) then
+                local d=(o.Position-expected).Magnitude
+                if d<dist then best,dist=o,d end
+            end
+        end
+    end
+    return best
+end
+local function arrived(r,key,point)
+    return loaded(key) and DoorRoute.canMove(r) and (r.Position-point).Magnitude<55
+end
+-- V67 transition confirmation: a position jump or a changed area, then a stable arrival.
+local function cross(my,c,h,r,from,door,destKey,destPoint)
+    local dir=flat(door-from); if not dir then return false end
+    local initialKey=DoorRoute.area(); local source=r.Position; local previous=source
+    local jumped=false; local ix=0; local nextMove=0; local started=os.clock()
+    local offsets={2,6,10,15,21}; local stableAt=nil; local lastKey=nil
+    while valid(my,c) and os.clock()-started<30 do
+        local now=os.clock(); local pos=r.Position; local key=DoorRoute.area()
+        if (pos-previous).Magnitude>20 or (pos-source).Magnitude>50 then jumped=true end
+        local changed=jumped or key~=initialKey
+        local atDest=arrived(r,destKey,destPoint)
+        if changed and DoorRoute.canMove(r) and (atDest or jumped) then
+            if key~=lastKey or (pos-previous).Magnitude>1.3 then stableAt=now end
+            stableAt=stableAt or now
+            if now-stableAt>=1.1 then
+                h:MoveTo(pos)
+                log(atDest and ("Passagem confirmada | "..destKey) or ("Corredor carregado | "..key))
+                return true,atDest and "arrived" or "intermediate"
+            end
+        else stableAt=nil end
+        if not jumped and DoorRoute.canMove(r) and now>=nextMove and ix<#offsets and (pos-from).Magnitude<38 then
+            ix=ix+1; h:MoveTo(Vector3.new(door.X,from.Y,door.Z)+dir*offsets[ix]); nextMove=now+2
+        end
+        previous=pos; lastKey=key; task.wait(.15)
+    end
+    if valid(my,c) then h:MoveTo(r.Position) end
+    return false,"timeout | "..DoorRoute.area()
+end
+-- Fallback lateral: referencia fixa da camera, nao do personagem (que gira ao andar).
+local function walkSide(my,c,h,r,destKey,destPoint)
+    local ida=destKey=="chunk25"
+    local sign=ida and -1 or 1
+    local side=ida and "ESQUERDA" or "DIREITA"
+    local function direction()
+        local cam=Workspace.CurrentCamera
+        return flat(cam and cam.CFrame.RightVector or r.CFrame.RightVector)
+    end
+    local right=direction()
+    if not right then return false end
+    local start=os.clock()
+    local nextMove=0
+    local last=r.Position
+    log("Porta nao encontrada | andando para "..side)
+    while valid(my,c) and os.clock()-start<40 do
+        if arrived(r,destKey,destPoint) then
+            h:MoveTo(r.Position)
+            log("Travessia lateral confirmada | "..destKey)
+            return true
+        end
+        -- Recalcula apenas apos uma transicao grande; evita girar em circulos.
+        if (r.Position-last).Magnitude>50 then
+            right=direction() or right
+            nextMove=0
+        end
+        last=r.Position
+        if DoorRoute.canMove(r) and os.clock()>=nextMove then
+            h:MoveTo(r.Position+right*sign*12)
+            nextMove=os.clock()+.4
+        end
+        task.wait(.12)
+    end
+    if valid(my,c) then
+        h:MoveTo(r.Position)
+        log("Travessia para "..side.." nao confirmada em 40s.")
+    end
+    return false
+end
+
+local function finishTunnel(my,c,h,r,destKey,destPoint)
+    for i=1,3 do
+        if arrived(r,destKey,destPoint) then return true end
+        if not waitFor(my,c,15,function() return DoorRoute.canMove(r) end) then return false end
+        local a=DoorRoute.candidates(r); local reverse=a[1]; local exits={}
+        for _,o in ipairs(a) do
+            if o.d>10 and reverse and reverse.d<22 and (o.pos-reverse.pos).Magnitude>12 then exits[#exits+1]=o end
+        end
+        if #exits==0 then
+            return walkSide(my,c,h,r,destKey,destPoint)
+        elseif #exits>1 then
+            frame.Visible=true
+            log("Tunel | "..#a.." portas, "..#exits.." saidas possiveis. Atravesse manualmente (90s).")
+            return waitFor(my,c,90,function() return arrived(r,destKey,destPoint) end)
+        end
+        local step=DoorRoute.step(exits[1].object,r,true)
+        local from=step and unpackCF(step.from); local door=step and unpackCF(step.door)
+        if not from or not door then return false end
+        log("Tunel | caminho V67 ate "..exits[1].object.Name)
+        if not DoorRoute.walkTo(function() return valid(my,c) end,h,r,from.Position) then return false end
+        local ok,how=cross(my,c,h,r,from.Position,door.Position,destKey,destPoint)
+        if not ok then return false end
+        if how=="arrived" then return true end
+    end
+    return false
+end
+local function cycle(my,c,h,r)
+    if game.PlaceId~=122720118452063 then return false,"PlaceId diferente da rota registrada." end
+    if not loaded("chunk24") or centerLoaded() or (r.Position-R.origin.Position).Magnitude>35 or not DoorRoute.canMove(r) then return false,"Comece ao lado do treinador, fora de batalha." end
+    log("1/6 | Entrada do tunel")
+    if not place(my,c,h,r,facing(R.tunnelFrom,R.tunnelDoor),"chunk24") then return false,"Nao chegou a entrada do tunel." end
+    local tunnelPart=exactDoor("chunk24",R.tunnelDoor)
+    local ok,how=cross(my,c,h,r,R.tunnelFrom,tunnelPart and tunnelPart.Position or R.tunnelDoor,"chunk25",R.tunnelArrival)
+    if not ok or (how~="arrived" and not finishTunnel(my,c,h,r,"chunk25",R.tunnelArrival)) then return false,"Ida pelo tunel nao confirmada." end
+    log("2/6 | Centro Pokemon")
+    local cf=facing(R.centerFrom,R.centerDoor)
+    if not place(my,c,h,r,cf,"chunk25") then return false,"Nao chegou ao ponto externo do Centro." end
+    local centerPart
+    if not waitFor(my,c,10,function() centerPart=exactDoor("chunk25",R.centerDoor); return centerPart~=nil end) then
+        return false,"Porta chunk25.Door.Main nao carregada perto do ponto marcado."
+    end
+    log("Centro | porta encontrada: "..centerPart:GetFullName())
+    cf=facing(R.centerFrom,centerPart.Position)
+    current={key="chunk25",p={door=pack(cf)}}
+    if not enterCenter(my,c,h,r) then return false,"Entrada do Centro nao confirmada." end
+    if not waitFor(my,c,12,freeToMove) then return false,"Menu do Centro nao liberado." end
+    local last=r.Position; local stable=os.clock()
+    if not waitFor(my,c,6,function() if (r.Position-last).Magnitude>.25 then last=r.Position; stable=os.clock() end; return os.clock()-stable>.8 and inside(r) and freeToMove() end) then return false,"Chegada interna instavel." end
+    entry=r.Position
+    log("3/6 | Cura interna original V67")
+    if not interiorRoute(r) or not heal(my,c,h,r) then return false,"Dialogo de cura nao confirmado." end
+    log("4/6 | Saindo do Centro")
+    if not leave(my,c,h,r) then return false,"Saida do Centro nao confirmada." end
+    log("5/6 | Procurando entrada de retorno")
+    if not place(my,c,h,r,CFrame.new(R.tunnelArrival),"chunk25") then return false,"Nao chegou ao ponto de retorno." end
+    local a=DoorRoute.candidates(r)
+    local door=a[1]
+    if door and door.d<25 and (not a[2] or a[2].d-door.d>5) then
+        local d=flat(door.pos-R.tunnelArrival)
+        if not d then return false,"Direcao de retorno incerta." end
+        local cfBack=facing(R.tunnelArrival,door.pos)
+        if not place(my,c,h,r,cfBack,"chunk25") then return false,"Posicao de retorno nao confirmada." end
+        local back,mode=cross(my,c,h,r,R.tunnelArrival,door.pos,"chunk24",R.tunnelFrom)
+        if not back or (mode~="arrived" and not finishTunnel(my,c,h,r,"chunk24",R.tunnelFrom)) then return false,"Volta pelo tunel nao confirmada." end
+    elseif not door or door.d>=25 then
+        if not walkSide(my,c,h,r,"chunk24",R.tunnelFrom) then return false,"Retorno lateral nao confirmado." end
+    else
+        frame.Visible=true; log("Porta de volta ambigua. Atravesse manualmente (90s).")
+        if not waitFor(my,c,90,function()return arrived(r,"chunk24",R.tunnelFrom) end) then return false,"Retorno manual nao confirmado." end
+    end
+    log("6/6 | Voltando ao treinador")
+    local target=Heal.returnPoint or R.origin
+    local confirmed=false
+    for attempt=1,3 do
+        if not valid(my,c) or not loaded("chunk24") or centerLoaded() then break end
+        log("Retorno ao NPC | tentativa "..attempt.."/3")
+        if place(my,c,h,r,target,"chunk24") then
+            local stable=nil
+            confirmed=waitFor(my,c,5,function()
+                if loaded("chunk24") and not centerLoaded() and freeToMove() and (r.Position-target.Position).Magnitude<=3 then
+                    stable=stable or os.clock()
+                    return os.clock()-stable>=1.2
+                end
+                stable=nil; return false
+            end)
+            if confirmed then break end
+        end
+        task.wait(.4)
+    end
+    if not confirmed then return false,"Posicao final do treinador nao confirmada." end
+    return true,"Ciclo concluido. Dialogo de cura confirmado; HP/PP nao verificados."
+end
+
+local function relativePath(root,obj)
+    local path={}
+    while obj and obj~=root do
+        table.insert(path,1,{name=obj.Name,class=obj.ClassName}); obj=obj.Parent
+    end
+    return obj==root and path or nil
+end
+local function exactPath(root,path)
+    if not root or type(path)~="table" then return nil end
+    for _,step in ipairs(path) do
+        local found=nil
+        for _,child in ipairs(root:GetChildren()) do
+            if child.Name==step.name and child.ClassName==step.class then
+                if found then return nil end
+                found=child
+            end
+        end
+        if not found then return nil end
+        root=found
+    end
+    return root
+end
+local function npcSnapshot(key,r)
+    if not Config.FarmNPC then return nil end
+    local n=Auto.npc
+    local root=Workspace:FindFirstChild(key)
+    if not n or not n.target or not n.part or not n.part:IsA("BasePart") or not n.part:IsDescendantOf(n.target) or not n.target:IsDescendantOf(Workspace) or (n.part.Position-r.Position).Magnitude>12 then return nil end
+    if not root or not n.target:IsDescendantOf(root) then root=Workspace end
+    return {rootName=root~=Workspace and key or false,modelPath=relativePath(root,n.target),partPath=relativePath(n.target,n.part),position=n.part.Position,hit=n.localHit,target=n.target,part=n.part}
+end
+local function restoreNPC(my,c,r,snap)
+    if not Config.FarmNPC then return true end
+    if not snap then return false end
+    local n=Auto.npc
+    local target,part
+    local ok=waitFor(my,c,15,function()
+        local root=Workspace
+        if snap.rootName then root=Workspace:FindFirstChild(snap.rootName) end
+        if snap.target and snap.target:IsDescendantOf(Workspace) and snap.part and snap.part:IsDescendantOf(snap.target) then
+            target,part=snap.target,snap.part
+        else
+            target=exactPath(root,snap.modelPath)
+            part=target and exactPath(target,snap.partPath)
+        end
+        return target and target:IsA("Model") and not Players:GetPlayerFromCharacter(target) and part and part:IsA("BasePart") and (part.Position-snap.position).Magnitude<10 and (part.Position-r.Position).Magnitude<=12
+    end)
+    if not ok then return false end
+    n.target=target; n.part=part; n.localHit=snap.hit
+    if Auto.npcReset then Auto.npcReset() end
     return true
 end
-local function cycle(my)
-    local c,h,r=getChar()
-    if not c then return false end
-    local rt=current.route
-    if rt then
-        if not routeFollow(my,c,h,r,rt.out,"Ida ao Centro") then return false end
-        if chunk()~=rt.centerKey then log("Mapa do Centro nao confirmado."); return false end
-        current.key=rt.centerKey; current.p={door=rt.center}
-    end
-    if not enterCenter(my,c,h,r) then return false end
-    -- The menu can become visible before the arrival animation has settled.
-    if not waitFor(my,c,10,freeToMove) then log("Menu do centro nao liberado."); capture("menu_entrada"); return false end
-    local last=r.Position
-    local stableSince=os.clock()
-    if not waitFor(my,c,5,function()
-        if (r.Position-last).Magnitude>.25 then last=r.Position; stableSince=os.clock() end
-        return os.clock()-stableSince>=.8 and inside(r) and freeToMove()
-    end) then log("Chegada interna instavel."); capture("entrada_instavel"); return false end
-    entry=r.Position
-    if not interiorRoute(r) then return false end
-    if not heal(my,c,h,r) or not valid(my,c) then return false end
-    if not leave(my,c,h,r) or not valid(my,c) then return false end
-    if rt then
-        if not routeFollow(my,c,h,r,rt.back,"Volta ao NPC") then return false end
-        if chunk()~=rt.origin then log("Mapa original nao confirmado."); return false end
-        current.key=rt.origin; current.p={farm=current.originPoint}
-        if not returnFarm(my,c,h,r) then return false end
-        if not restoreNPC(my,c,r,current.npc) then log("Retorno OK, treinador nao confirmado. Marque o NPC novamente."); return false end
-        return true
-    end
-    return returnFarm(my,c,h,r)
+
+legenda(page,5,"Intervalo em minutos (0,25 a 720). A contagem considera apenas farm ativo.",42)
+local field=Instance.new("TextBox",page)
+field.LayoutOrder=6; field.Size=UDim2.new(1,0,0,34); field.Text=tostring(Config.HealIntervalo); field.PlaceholderText="Minutos"; field.ClearTextOnFocus=false; field.TextColor3=Tema.TextoClaro; field.BackgroundColor3=Tema.BgCard; field.Font=Enum.Font.Gotham; field.TextSize=14; field.BorderSizePixel=0
+Instance.new("UICorner",field).CornerRadius=UDim.new(0,6)
+local function applyInterval()
+    local n=tonumber((field.Text:gsub(",",".")))
+    if not Save.numero(n,.25,720) then field.Text=tostring(Config.HealIntervalo); log("Intervalo invalido."); return end
+    Config.HealIntervalo=n; field.Text=tostring(n); Heal.elapsed=0; Heal.lastTick=nil; Save.solicitar(); log("Intervalo atualizado: "..n.." min.")
 end
--- Timer is measured only while the general farm switch is on. Expiry waits for a safe overworld state.
+field.FocusLost:Connect(applyInterval)
+local function refreshFarm()
+    for _,fn in ipairs(Save.visual.refresh) do pcall(fn,false) end
+end
+local function cancel()
+    Heal.token=Heal.token+1; Heal.manual=false; Heal.hold=true; Config.FarmAtivo=false; refreshFarm()
+    local _,h,r=getChar(); if h and r then h:MoveTo(r.Position) end
+    frame.Visible=true; log("Cancelado | farm desligado.")
+end
+btn(7,"Curar agora / testar ciclo",function()
+    if Heal.busy or calibrandoChave then return end
+    Heal.manual=true; Heal.hold=false; log("Cura solicitada | aguardando fim da batalha.")
+end)
+btn(8,"Cancelar cura / manter farm desligado",cancel)
+btn(9,"Liberar farm manualmente",function()
+    local _,_,r=getChar()
+    if Heal.busy or not r or not loaded("chunk24") or centerLoaded() or not freeToMove() or (r.Position-R.origin.Position).Magnitude>35 then log("Retorne ao treinador antes de liberar."); return end
+    if Config.FarmNPC and not npcSnapshot("chunk24",r) then log("Marque novamente o NPC antes de liberar."); return end
+    Heal.hold=false; Heal.elapsed=0; Heal.lastTick=nil; log("Farm liberado. Ative Farm Geral se desejar.")
+end)
+criarToggle("Cura por necessidade (opcional)", "HealNeed",10,false,page)
+criarToggle("Cura se Pokemon ativo ficar sem PP", "HealPP",11,false,page)
+legenda(page,12,"Quantidade de Pokemon derrotados para cura por necessidade (1 a 6).",42)
+local deadField=Instance.new("TextBox",page); deadField.LayoutOrder=13; deadField.Size=UDim2.new(1,0,0,34); deadField.Text=tostring(Config.HealDead); deadField.ClearTextOnFocus=false; deadField.TextColor3=Tema.TextoClaro; deadField.BackgroundColor3=Tema.BgCard; deadField.Font=Enum.Font.Gotham; deadField.TextSize=14; deadField.BorderSizePixel=0
+Instance.new("UICorner",deadField).CornerRadius=UDim.new(0,6)
+deadField.FocusLost:Connect(function() local n=tonumber(deadField.Text); if Save.numero(n,1,6) then Config.HealDead=math.floor(n); Save.solicitar() end; deadField.Text=tostring(Config.HealDead) end)
+btn(14,"Exportar diagnostico da cura",function()
+    local data=Save.http:JSONEncode({records=records,snapshots=snapshots,dialogueCompleted=healedDialog})
+    if type(writefile)=="function" and pcall(writefile,"Kayque_Cura_V68_"..os.time()..".json",data) then log("Diagnostico salvo.") else log("Nao foi possivel exportar.") end
+end)
+local emergency=Instance.new("TextButton",ScreenGui)
+emergency.Size=UDim2.fromOffset(112,30); emergency.Position=UDim2.new(1,-122,0,10); emergency.Text="Parar cura"; emergency.TextColor3=Color3.new(1,1,1); emergency.BackgroundColor3=Color3.fromRGB(130,45,55); emergency.Visible=false
+Instance.new("UICorner",emergency).CornerRadius=UDim.new(0,6); emergency.Activated:Connect(cancel)
+ScreenGui.Destroying:Connect(function() Heal.token=Heal.token+1; Heal.busy=false; Config.FarmAtivo=false; local _,h,r=getChar(); if h and r then h:MoveTo(r.Position) end end)
 function Heal.clock(now,active,enabled)
     local delta=Heal.lastTick and math.max(0,now-Heal.lastTick) or 0
     Heal.lastTick=now
@@ -4236,59 +4073,55 @@ function Heal.need(v,now)
     return nil
 end
 function Heal.tick()
-    local p,key=profile()
-    local now=os.clock(); local due=Heal.clock(now,Config.FarmAtivo,Config.AutoHeal)
+    local now=os.clock()
+    if Heal.busy then return true end
+    local due=Heal.clock(now,Config.FarmAtivo,Config.AutoHeal)
     local remaining=math.max(0,math.ceil(Config.HealIntervalo*60-Heal.elapsed))
-    if Config.HealRoute then
-        local rt=p and p.route
-        points.Text=(key or "Mapa indefinido").." | Rota manual: "..(routeReady(rt,key) and ("OK | ida "..#rt.out.." / volta "..#rt.back) or "nao configurada").."\nInterior: automatico"
-    else
-        points.Text=(key or "Mapa indefinido").." | Porta: "..(p and unpackCF(p.door) and "OK" or "--").." | Retorno: "..(p and unpackCF(p.farm) and "OK" or "--").."\nInterior: automatico"
-    end
-    timer.Text=Heal.hold and "Farm bloqueado | liberar manualmente" or (Heal.busy and "Cura em andamento" or (Config.AutoHeal and string.format("Proxima cura: %02d:%02d",math.floor(remaining/60),remaining%60) or "Cura por tempo desligada"))
-    if Heal.hold or Heal.routeDraft or Heal.doorDraft then return true end
+    timer.Text=Heal.hold and "Farm bloqueado | libere manualmente" or (Config.AutoHeal and string.format("Proxima cura: %02d:%02d",math.floor(remaining/60),remaining%60) or "Cura por tempo desligada")
+    if Heal.hold then return true end
     local need=Config.HealNeed and Auto.healReason or nil
     if not Heal.manual and not (Config.FarmAtivo and ((Config.AutoHeal and due) or need)) then return false end
     if calibrandoChave then return false end
-    if not ready(p,key) then
-        if Heal.manual then Heal.manual=false end
-        status.Text=Config.HealRoute and "Rota manual nao salva para este mapa." or "Sem pontos para este mapa. Marque porta e retorno."
-        return false
-    end
     local v=Auto.get(true)
-    if centerLoaded() then Heal.manual=false; Heal.hold=true; log("Centro ja aberto. Saia manualmente antes de liberar."); return true end
     if v.active or v.party or v.bag or (emBatalhaConfirmada and now-ultimoSinalBatalha<3) or Auto.strategy.request or not freeToMove() then
-        status.Text="Cura pendente | "..(need or "tempo").." | aguardando fim da batalha / menu."
-        return false
+        status.Text="Cura pendente | aguardando fim da batalha / menu."; return false
     end
     local c,h,r=getChar(); if not c then return false end
-    current={p=p,key=key}; entry=nil; healedDialog=false
-    if Config.HealRoute then
-        current.route=p.route; current.originPoint=pack(r.CFrame); current.npc=npcSnapshot(key,r)
-        if Config.FarmNPC and not current.npc then
-            Heal.manual=false; Heal.hold=true; log("Marque o treinador e fique perto dele antes da cura."); return true
-        end
+    if game.PlaceId~=122720118452063 or not loaded("chunk24") or centerLoaded() or (r.Position-R.origin.Position).Magnitude>35 then
+        Heal.manual=false; status.Text="Rota fixa indisponivel | aproxime-se do NPC original."; return false
     end
-    Heal.busy=true; Heal.wasFarm=Config.FarmAtivo; Heal.isManual=Heal.manual; Heal.isNeed=need~=nil; Heal.manual=false; Heal.token=Heal.token+1
-    local my=Heal.token
-    local wasVisible=frame.Visible
+    local snap=npcSnapshot("chunk24",r)
+    if Config.FarmNPC and not snap then Heal.manual=false; status.Text="Marque e aproxime-se do treinador antes da cura."; return false end
+    Heal.returnPoint=r.CFrame
+    Heal.busy=true; Heal.wasFarm=Config.FarmAtivo; Heal.manual=false; Heal.token=Heal.token+1
+    local my=Heal.token; local wasVisible=frame.Visible
+    current=nil; entry=nil; healedDialog=false
     ScreenGui:SetAttribute("HealBusy",true)
-    frame.Visible=false
+    Config.FarmAtivo=false; refreshFarm(); frame.Visible=false; miniStatus.Visible=true; emergency.Visible=true
+    log("Farm pausado | iniciando cura.")
     h:MoveTo(r.Position)
-    local ok,result=pcall(cycle,my)
+    local ok,result,msg=pcall(cycle,my,c,h,r)
     local finished=ok and result==true and valid(my,c)
-    Heal.busy=false; Heal.lastTick=nil; Heal.elapsed=0
-    ScreenGui:SetAttribute("HealBusy",false)
+    if finished and snap then
+        log("Posicao confirmada | recuperando treinador.")
+        local restored,yes=pcall(restoreNPC,my,c,r,snap)
+        finished=restored and yes==true and valid(my,c)
+        if not finished then msg="Treinador nao recuperado | marque novamente." end
+    end
+    Heal.busy=false; Heal.lastTick=nil; Heal.elapsed=0; Heal.wasRunning=false
+    ScreenGui:SetAttribute("HealBusy",false); miniStatus.Visible=false; emergency.Visible=false
     if ScreenGui.Parent then
         frame.Visible=wasVisible or not finished
         if finished then
             Auto.sessionEmpty={}; Auto.observedParty={}; Auto.memoryMoves={}; Auto.partySnapshot=nil; Auto.healReason=nil; Auto.stats.heals=Auto.stats.heals+1; Auto.reset(); Auto.resetStrategy(); Auto.cache=nil; PP.pendente=nil
             emBatalhaConfirmada=false; ultimoSinalBatalha=0; ultimoAtaque=-math.huge; ultimoFight=-math.huge
-            Auto.guard.inBattle=false; Auto.guard.values={}; Auto.guard.last=os.clock(); Auto.guard.attempts=0; Heal.hold=false; log("Ciclo concluido. Dialogo confirmado; HP/PP nao medidos. Farm retomado se ativo.")
+            Auto.guard.inBattle=false; Auto.guard.values={}; Auto.guard.last=os.clock(); Auto.guard.attempts=0; Heal.hold=false
+            Config.FarmAtivo=Heal.wasFarm==true; refreshFarm()
+            log(Config.FarmAtivo and "Cura concluida | retorno confirmado | farm retomado." or "Cura concluida | retorno confirmado.")
         else
-            Heal.hold=true
-            local _,hh,rr=getChar(); if hh and rr and freeToMove() then hh:MoveTo(rr.Position) end
-            if not ok then log("Erro: "..tostring(result):sub(1,120).." | farm pausado") else status.Text=status.Text.." | Farm pausado"; atualizarStatus("Cura falhou/cancelada | farm pausado") end
+            Config.FarmAtivo=false; refreshFarm(); Heal.hold=true
+            local _,hh,rr=getChar(); if hh and rr then hh:MoveTo(rr.Position) end
+            log((not ok and tostring(result) or tostring(msg or "Cura cancelada")).." | farm desligado.")
         end
     end
     return true
@@ -4706,7 +4539,7 @@ do
         for k,b in pairs(choices) do b.Text=(k==name and "[ATIVO]  " or "")..k; b.BackgroundColor3=k==name and Tema.BgCardHover or Tema.BgCard end
         current.Text="Tema atual: "..name
         current.TextColor3=Tema.AcentoPrim
-        SubTitleLabel.Text="V67  /  "..name.."  •  TAB"
+        SubTitleLabel.Text="V68  /  "..name.."  •  TAB"
         Save.solicitar()
     end
     V.apply=apply
@@ -5132,7 +4965,7 @@ do
 end
 
 Save.pronto = true
-legenda(Pages.Farm,22,"V67 | NPC + rota manual de cura | temas na aba Visual",24)
+legenda(Pages.Farm,22,"V68 | NPC + cura por intervalo | temas na aba Visual",24)
 Auto.telemetria=legenda(Pages.Farm,23,"Aguardando batalha",150)
 local function telemetria(v)
     local t={}
@@ -5801,7 +5634,8 @@ Auto.loop={phase="inicio",errors=0,last=os.clock()}
 function Auto.runIteration()
         Auto.loop.phase="estatisticas"
         Auto.updateStats(os.clock(),Config.FarmAtivo and not Auto.guard.hold and not Heal.hold and not calibrandoChave and not Heal.routeDraft)
-        if Heal.routeDraft or Heal.doorDraft then task.wait(.2); return end
+        if Heal.busy then task.wait(.2); return end
+        if Heal.hold and not Heal.manual then Heal.tick(); task.wait(.2); return end
         Auto.loop.phase="captura"
         if not Captura.pendente then Captura.retomarApelido(os.clock()) end
         if Captura.pendente and Captura.tick(os.clock()) then task.wait(.12); return end
@@ -5832,7 +5666,7 @@ function Auto.runIteration()
         Auto.loop.phase="cura"
         local healOk,blocked=true,false
         if not Auto.item and not Auto.itemHold then healOk,blocked=pcall(Heal.tick) end
-        if not healOk then ScreenGui:SetAttribute("HealBusy",false); Heal.busy=false; Heal.hold=true; Heal.token=Heal.token+1; MainFrame.Visible=true; atualizarStatus("Erro na cura | "..tostring(blocked)); task.wait(.5); return end
+        if not healOk then Config.FarmAtivo=false; ScreenGui:SetAttribute("HealBusy",false); Heal.busy=false; Heal.hold=true; Heal.token=Heal.token+1; MainFrame.Visible=true; atualizarStatus("Erro na cura | "..tostring(blocked)); task.wait(.5); return end
         if blocked then
             Auto.mapWalk={}
             if Heal.routeDraft then atualizarStatus("Rota manual | gravacao em andamento") elseif Heal.hold then atualizarStatus("Cura bloqueada | libere na aba Cura") end
