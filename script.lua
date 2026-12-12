@@ -3935,7 +3935,6 @@ local function finishTunnel(my,c,h,r,destKey,destPoint)
     return false
 end
 local function cycle(my,c,h,r)
-    if game.PlaceId~=122720118452063 then return false,"PlaceId diferente da rota registrada." end
     if not loaded("chunk24") or centerLoaded() or (r.Position-R.origin.Position).Magnitude>35 or not DoorRoute.canMove(r) then return false,"Comece ao lado do treinador, fora de batalha." end
     log("1/6 | Entrada do tunel")
     if not place(my,c,h,r,facing(R.tunnelFrom,R.tunnelDoor),"chunk24") then return false,"Nao chegou a entrada do tunel." end
@@ -4131,7 +4130,7 @@ function Heal.tick()
         status.Text="Cura pendente | aguardando fim da batalha / menu."; return false
     end
     local c,h,r=getChar(); if not c then return false end
-    if game.PlaceId~=122720118452063 or not loaded("chunk24") or centerLoaded() or (r.Position-R.origin.Position).Magnitude>35 then
+    if not loaded("chunk24") or centerLoaded() or (r.Position-R.origin.Position).Magnitude>35 then
         Heal.manual=false; status.Text="Rota fixa indisponivel | aproxime-se do NPC original."; return false
     end
     local snap=npcSnapshot("chunk24",r)
